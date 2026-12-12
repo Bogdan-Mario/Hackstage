@@ -6,7 +6,7 @@
 services:
   app:
     image: hackstage:demo
-    ports: ["8765:8765"]
+    ports: ["${HS_PORT:-8765}:8765"]   # scripts/start.sh docker --port N sets HS_PORT
     volumes:
       - data:/app/data                   # database, alert snapshots (seeded from the image on first start)
       - models:/home/app/.insightface    # face model, downloaded on first start
@@ -15,7 +15,7 @@ services:
   seed-groups:
     image: hackstage:demo
     profiles: ["setup"]
-    entrypoint: ["python", "scripts/seed_groups.py", "http://app:8765"]
+    entrypoint: ["python", "scripts/seed_groups.py", "http://app:8765", "/opt/seed/data/chokepoint/id"]
     depends_on: [app]
 volumes:
   data:

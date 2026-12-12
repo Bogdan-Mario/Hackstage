@@ -4,6 +4,14 @@ Face recognition on camera feeds that alerts security when an **enrolled** missi
 interest appears. Watchlist-only: faces that don't match are discarded, never stored. Every alert needs
 a human to confirm or dismiss it, and every action is audit-logged.
 
+## Quick start (Linux, macOS, Git Bash on Windows)
+```
+scripts/start.sh python          # bare metal: makes the Python 3.11 .venv, installs, runs the full demo (--bg, --minimal, --lan, --port N)
+scripts/start.sh docker          # container (Docker or Podman): builds hackstage:demo if missing, compose up (--build, --reset)
+scripts/start.sh status | logs | stop
+```
+`scripts/start.sh --help` lists every option. Any `HS_*` variable you set yourself overrides the script's defaults.
+
 ## Run (Windows, Python 3.11 venv in `.venv`)
 ```
 # one-time: build demo data
