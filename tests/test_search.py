@@ -14,6 +14,8 @@ REFS = Path("data/demo/watchlist/missing/MISSING-03")
 
 @pytest.fixture(scope="module")
 def engine():
+    if not any(REFS.glob("*.jpg")):
+        pytest.skip('needs data/demo (built from LFW, see README "Run"); not in the repo, so CI skips it')
     return FaceEngine()
 
 

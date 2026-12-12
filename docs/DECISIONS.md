@@ -26,3 +26,18 @@ Roles come from environment tokens (HS_TOKEN_VIEWER / OPERATOR / ADMIN); with no
 ## D6. Not done yet (honest list)
 Real-video fall recall numbers, density-map model for dense crowds, face blur in stored clips, clip recording,
 1-hour RTSP soak test, MediaMTX (ffmpeg listener planned instead), M4 features (only on request).
+
+## D7. Phones get text only, and never a face match
+Staff pushes carry type, place, time and a link; no image, no identity. Face matches stay on the console because a raw match is unconfirmed and a wrong one would leak a location. Spam limits: console first (30 s), a cooldown per camera and type (2 min), a cap of 5 per 10 min with one "more alerts" summary.
+
+## D8. A public tunnel exposes only the phone pages
+The console has no login in demo mode, so a guard in `app/api.py` answers 404 to any request that came through the tunnel except the phone pages. Hosting the whole system in the cloud was rejected for now: real camera footage would leave the venue and the demo gains nothing from it.
+
+## D9. Guest reports are untrusted input
+Fixed categories and zones, a short note, no photo or contact data, a rate limit per phone and overall, a honeypot field, repeats merged into one event with a count, and every report labelled "guest report, not seen by a camera".
+
+## D10. Friend ping is consent-based
+The friend decides per request, the answer is an area name from a fixed list (never GPS), same group only, a cooldown per pair and a cap per person, a mute switch, and the data is deleted after 30 minutes. Pinging people to see where they are without asking was rejected as stalking-prone.
+
+## D11. Crowd rules use the existing density zones
+Dense zones raise the analysis rate, queue limits are per zone type, and the "quiet places" tip is for staff only. Limits and floor areas are assumptions until the venue provides real ones.

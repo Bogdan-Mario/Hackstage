@@ -393,8 +393,19 @@
     background: var(--s2);
     border-bottom: 1px solid var(--line);
   }
+  .cam .bar { flex-wrap: wrap; row-gap: 6px; }
   .cam .bar b { flex: 1; font-family: var(--mono); font-size: 13px; letter-spacing: 0.4px; color: #f5f5f7; }
+  .cam .bar .tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
   .cam img { width: 100%; display: block; background: #000; min-height: 200px; }
+  .vis { display: inline-flex; flex-shrink: 0; border: 1px solid var(--line-hi); border-radius: var(--r-sm); overflow: hidden; }
+  .vis button {
+    background: transparent; border: 0; color: var(--text); opacity: 0.7; cursor: pointer;
+    font-family: inherit; font-weight: 600; font-size: 12px; line-height: 1; padding: 5px 9px; white-space: nowrap;
+  }
+  .vis button + button { border-left: 1px solid var(--line-hi); }
+  .vis button:hover { opacity: 1; background: var(--s3); }
+  .vis button[aria-pressed=true] { opacity: 1; background: var(--em); color: #fff; }
+  .vis button[data-mode=night][aria-pressed=true] { background: #1f5e1f; color: #b8ffb0; }
   .legend {
     display: flex;
     gap: 16px;
@@ -746,6 +757,20 @@
   .cam .bar { padding: 6px 12px; }
   .legend { padding: 6px 12px; gap: 12px; }
 
+  /* one camera filling the screen: click its picture; Esc, × or another click closes it, ← → switch cameras */
+  .cam img { cursor: pointer; }
+  .cam .max-x, .cam .max-hint { display: none; }
+  body.has-max { overflow: hidden; }
+  .cam.max {
+    position: fixed; inset: 0; z-index: 40; border-radius: 0; border: 0;
+    display: flex; flex-direction: column; background: #000;
+  }
+  .cam.max .bar { padding: 10px 18px; }
+  .cam.max .bar b { font-size: 15px; }
+  .cam.max img { flex: 1; min-height: 0; max-height: none; height: 100%; object-fit: contain; cursor: pointer; }
+  .cam.max .max-x { display: inline-flex; }
+  .cam.max .max-hint { display: inline; }
+
   /* alerts stay in a panel that follows the screen and scrolls inside itself */
   .live > div:last-child { position: sticky; top: 70px; }
   .alerts { max-height: calc(100vh - 240px); min-height: 240px; padding-right: 6px; gap: 8px; }
@@ -1088,12 +1113,33 @@ async function loadStats() {
 /* ---------- cameras ---------- */
 const tiles = new Map();
 const camsBox = $('#cams');
+// A browser allows 6 connections per host and every live video holds one. On this PC, load the videos through the other
+// loopback name so buttons and alert photos keep their own connections. Elsewhere (LAN) nothing changes.
+const OTHER_LOOPBACK = { localhost: '127.0.0.1', '127.0.0.1': 'localhost' }[location.hostname];
+const STREAM_BASE = OTHER_LOOPBACK ? `${location.protocol}//${OTHER_LOOPBACK}:${location.port}` : '';
+let maxed = null;   // id of the camera filling the screen, or null
+function maximize(id) {
+  if (maxed) tiles.get(maxed)?.root.classList.remove('max');
+  maxed = id && tiles.has(id) ? id : null;
+  if (maxed) tiles.get(maxed).root.classList.add('max');
+  document.body.classList.toggle('has-max', !!maxed);
+}
+document.addEventListener('keydown', (ev) => {
+  if (!maxed || ev.target.closest('input, textarea, select')) return;
+  if (ev.key === 'Escape') { maximize(null); ev.preventDefault(); }
+  if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+    const ids = [...tiles.keys()], i = ids.indexOf(maxed);
+    maximize(ids[(i + (ev.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length]);
+    ev.preventDefault();
+  }
+});
+function setVis(box, mode) { for (const b of box.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); }
 async function loadCameras() {
   let cams;
   try { cams = await api('/api/cameras'); } catch (e) { camsBox.replaceChildren(el('div', { class: 'empty err' }, 'Cannot reach the server: ' + e.message)); tiles.clear(); return; }
   const att = await api('/api/attention').catch(() => []);
   const ids = new Set(cams.map((c) => c.id));
-  for (const [id, t] of tiles) if (!ids.has(id)) { t.root.remove(); tiles.delete(id); }
+  for (const [id, t] of tiles) if (!ids.has(id)) { t.root.remove(); tiles.delete(id); if (maxed === id) maximize(null); }
   camsBox.querySelector('.empty')?.remove();
   for (const c of cams) {
     let t = tiles.get(c.id);
@@ -1101,15 +1147,33 @@ async function loadCameras() {
       const dot = el('span', { class: 'dot' }), meta = el('span', { class: 'mute mono' }), watch = el('span', { class: 'watch', hidden: true });
       const rm = el('button', { class: 'btn small danger', type: 'button' }, 'Remove');
       twoStep(rm, 'Remove', async () => { try { await api('/api/cameras/' + enc(c.id), { method: 'DELETE' }); toast(`Camera ${c.id} removed`, 'ok'); loadCameras(); loadStats(); } catch (e) { toast(e.message, 'bad'); } });
+      const vis = el('div', { class: 'vis', role: 'group', 'aria-label': `Picture mode for ${c.id}` },
+        ...[['off', 'Normal', 'The camera picture as it comes in'],
+            ['night', 'Night', 'Brightens a dark scene and shows it as green night vision; face matching uses the brightened picture'],
+            ['smoke', 'Smoke', 'Clears haze and smoke from the show; keeps colours']]
+          .map(([m, label, tip]) => el('button', { type: 'button', 'data-mode': m, title: tip, 'aria-pressed': 'false' }, label)));
+      vis.onclick = async (ev) => {
+        const b = ev.target.closest('button'); if (!b) return;
+        try {
+          const r = await api(`/api/cameras/${enc(c.id)}/vision`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: b.dataset.mode }) });
+          setVis(vis, r.vision);
+        } catch (e) { toast(e.message, 'bad'); }
+      };
+      const close = el('button', { class: 'btn small max-x', type: 'button', title: 'Back to all cameras (Esc)', 'aria-label': 'Close full view' }, '✕');
+      close.onclick = () => maximize(null);
+      const img = el('img', { 'data-src': `${STREAM_BASE}/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` });
+      img.onclick = () => maximize(maxed === c.id ? null : c.id);
       const root = el('div', { class: 'cam' },
-        el('div', { class: 'bar' }, dot, el('b', {}, c.id), watch, meta, rm),
-        el('img', { 'data-src': `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` }),
+        el('div', { class: 'bar' }, dot, el('b', {}, c.id), watch, meta,
+          el('span', { class: 'mute max-hint' }, '← → other cameras · Esc to close'), el('span', { class: 'tools' }, vis, rm, close)),
+        img,
         el('div', { class: 'legend' },
           el('span', {}, el('i', { class: 'sw', style: 'background:#3a9a72' }), 'Face seen, not on watchlist (not saved)'),
           el('span', {}, el('i', { class: 'sw', style: 'background:#c28d2c' }), 'Missing person match'),
           el('span', {}, el('i', { class: 'sw', style: 'background:#c43b4b' }), 'Person of interest match')));
-      camsBox.append(root); t = { root, dot, meta, watch }; tiles.set(c.id, t);
+      camsBox.append(root); t = { root, dot, meta, watch, vis }; tiles.set(c.id, t);
     }
+    setVis(t.vis, c.vision || 'off');
     t.dot.className = 'dot ' + (c.status === 'running' ? 'ok' : 'bad');
     t.meta.textContent = c.status === 'running' ? `${c.fps || '…'} fps` : c.status;
     const a = att.find((x) => x.camera === c.id);       // heightened watch: a crowded zone here makes its security checks run more often
@@ -1160,12 +1224,14 @@ function alertCard(a) {
   const st = strength(a.score), done = !isPending(a);
   const ref = el('img', { src: `/api/persons/${enc(a.person_id)}/thumb.jpg?${q()}`, alt: 'Photo on watchlist' });
   ref.onerror = () => ref.replaceWith(el('div', { class: 'ph' }, 'No photo'));
+  const snap = el('img', { src: `/api/alerts/${enc(a.id)}/snapshot.jpg?${q()}`, alt: 'Seen on camera', loading: 'lazy' });
+  snap.onerror = () => snap.replaceWith(el('div', { class: 'ph' }, 'Photo not available'));   // expired or not loaded: say so, not a dark box
   return el('article', { class: `alert ${a.category}${done ? ' reviewed' : ''}${a._new ? ' new' : ''}` },
     el('div', { class: 'head' }, pill(a.category), el('b', {}, a.name),
       done ? el('span', { class: 'verdict ' + a.status }, a.status === 'confirmed' ? `Confirmed by ${a.reviewed_by}` : `Dismissed by ${a.reviewed_by}`) : '',
       el('span', { class: 'when', 'data-ts': a.ts, title: new Date(a.ts * 1000).toLocaleString() }, `${ago(a.ts)}, ${a.camera}`)),
     el('div', { class: 'compare' },
-      el('figure', {}, el('img', { src: `/api/alerts/${enc(a.id)}/snapshot.jpg?${q()}`, alt: 'Seen on camera' }), el('figcaption', {}, 'Camera')),
+      el('figure', {}, snap, el('figcaption', {}, 'Camera')),
       el('div', { class: 'vs' }, 'VS'),
       el('figure', {}, ref, el('figcaption', {}, 'Watchlist'))),
     el('div', { class: 'meter', 'aria-hidden': 'true' }, el('i', { style: `width:${st.pct}%;background:${st.color}` })),
@@ -1335,7 +1401,7 @@ $('#enrol').onsubmit = async (ev) => {
 /* ---------- safety events ---------- */
 const STATUS_WORDS = { new: 'Waiting for you', acknowledged: 'Seen, not yet sent', dispatched: 'Help sent', resolved: 'Resolved', false_alarm: 'False alarm', auto_cleared: 'Cleared by itself' };
 const EVT = { person_down_still: 'Person down and not moving', possible_fall: 'Possible fall' };
-const GROUP = { person_down_still: 'medical', possible_fall: 'medical', crowd_panic: 'crowd', crowd_density_high: 'crowd', queue_overload: 'crowd' };   // everything else is security
+const GROUP = { person_down_still: 'medical', possible_fall: 'medical', crowd_panic: 'crowd', crowd_density_high: 'crowd', queue_overload: 'crowd', report_medical: 'medical' };   // everything else is security
 const groupOf = (e) => GROUP[e.type] || 'security';
 const GROUP_WORDS = { medical: 'Medical', security: 'Security', crowd: 'Crowd' };
 let evFilter = 'all';
@@ -1355,7 +1421,7 @@ function eventCard(e) {
     el('h4', {}, el('span', { class: 'tag ' + groupOf(e) }, GROUP_WORDS[groupOf(e)]), e.title || EVT[e.type] || e.type), e.meaning ? el('p', { class: 'mute', style: 'margin:0 0 6px;font-size:13px' }, e.meaning) : '',
     el('dl', { class: 'facts' }, el('dt', {}, 'Where'), el('dd', {}, e.zone && e.zone !== e.camera_id ? `${e.zone} (${e.camera_id})` : e.camera_id),
       el('dt', {}, 'When'), el('dd', {}, `${clock(e.ts_alert)}, ${ago(e.ts_alert)}`),
-      el('dt', {}, 'Sure'), el('dd', {}, `${Math.round((e.confidence || 0) * 100)}%`),
+      ...(e.type.startsWith('report_') ? [el('dt', {}, 'Source'), el('dd', {}, 'Guest report, not seen by a camera')] : [el('dt', {}, 'Sure'), el('dd', {}, `${Math.round((e.confidence || 0) * 100)}%`)]),
       el('dt', {}, 'Status'), el('dd', {}, STATUS_WORDS[e.status] || e.status)),
     e.note ? el('div', { class: 'mute' }, e.note) : '', snap,
     el('div', { class: 'row' },
@@ -1464,7 +1530,7 @@ $('#groupform').onsubmit = async (ev) => {
 
 /* ---------- activity log ---------- */
 const ACTIONS = { reopen: 'Undid a decision', enrol: 'Added to watchlist', remove_person: 'Removed from watchlist', confirm: 'Confirmed a match', dismiss: 'Dismissed an alert',
-  alert: 'System raised an alert', view_snapshot: 'Viewed an alert photo', add_camera: 'Added a camera', remove_camera: 'Removed a camera',
+  alert: 'System raised an alert', view_snapshot: 'Viewed an alert photo', add_camera: 'Added a camera', remove_camera: 'Removed a camera', camera_vision: 'Changed a camera picture mode',
   footage_search: 'Searched recorded footage', retention_purge: 'Auto-deleted old alerts',
   create_group: 'Created a friend group', delete_group: 'Deleted a friend group', notify_friends: 'Told a missing person’s friends' };
 async function loadAudit() {

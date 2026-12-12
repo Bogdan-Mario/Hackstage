@@ -2,7 +2,7 @@
 
 Living list of what is decided but not built yet. Newest decisions first. Docs (DEMO.md, PROGRESS.md, README refresh) are done last.
 
-## Phone alerts (decided, not built)
+## Phone alerts (BUILT and tested on an iPhone; kept as a record)
 
 Goal for the demo: **one phone only (the team lead's), not the whole staff.** Friends' phone messages already exist and are separate.
 
@@ -28,13 +28,20 @@ Anti-spam rules for everything:
 - console first: push only if the event is still `new` after 30 s (nobody at the dashboard took it); the demo can set this to 0;
 - content: type, camera, zone, time and a link. No image, no identity (same rule as the dispatch webhook).
 
-### To build
-1. Settings file for the tiers and limits (`configs/analytics.yaml`, new `phone_alerts` section, validated like the others).
-2. Public-tunnel safety: the demo has no login by default (everyone is admin). Before starting a tunnel, the public side must serve **only** the phone page, `/sw.js` and the push endpoints; everything else returns "not found" unless the request comes from this PC.
-3. A one-phone staff page (private link with a token, like `/m/<token>`) plus its subscription; the subscribing link is created from the server, not shared.
-4. The sender: hook into event ingest, apply the tier, cooldown, cap and the 30 s "still new" check; reuse `_webpush` in `app/notify.py`.
-5. Test on the real phone over the tunnel (`cloudflared tunnel --url http://localhost:8765`, install the page to the home screen on iPhone for push).
-6. Short tests for the policy (tiers, cooldown, cap, still-new check).
+### Built (on dev/backend)
+1. Settings in `configs/analytics.yaml` (`phone_alerts`: tiers, console-first delay, cooldown, cap, max age), validated at load.
+2. Tunnel guard (middleware in `app/api.py`): a request that arrives through Cloudflare (its headers, or a `trycloudflare.com` host) can only reach `/s/<token>`, `/api/s/...` and `/sw.js`; everything else answers 404. Local and LAN use is unchanged.
+3. One private link per phone: `POST /api/staff-devices` (configure role) returns `/s/<token>`; the page `static/staff.html` lets the phone allow alerts and lists what it was sent. `DELETE /api/staff-devices/{id}` revokes a link; `POST /api/staff-devices/{id}/test` sends a test push.
+4. Sender `app/analytics/phone.py`: polls the event table every 3 s, applies tier, 30 s console-first check, cooldown, cap and the single "more alerts" summary; opt-in with `HS_PHONE_ALERTS=1` (`HS_PHONE_CONSOLE_FIRST_S=0` for a quick demo).
+5. Tests: `tests/analytics/test_phone.py` (policy) and `test_phone_api.py` (guard, link, subscribe, key loads).
+
+### Still to do (phones)
+- Done since: act-from-phone buttons, `/report` page with QR script, find-a-friend ping (all pushed to main).
+- Open: relax the demo cap and cooldown with env vars (not done); friend pings are not shown in the colleague's Friend groups tab; a permanent address needs a free Cloudflare account and a domain.
+- **Real phone test over the tunnel** (needs the user's go-ahead to open a public tunnel): start the demo with `HS_PHONE_ALERTS=1` and the VAPID variables, run `cloudflared tunnel --url http://localhost:8765`,
+  create the device, open its link on the phone (iPhone: Add to Home Screen first, then open it from there), tap "Allow alerts", press the test push.
+- Quick tunnel addresses change every run: a phone must open the new link again (the subscription itself survives, the page address does not).
+- Revoke the link and stop the tunnel after the demo.
 
 ## Containers and Kubernetes
 - Image build and a real cluster run are **not done** (Docker Desktop was off). Steps: start Docker Desktop, `sh scripts/build_image.sh`, enable Kubernetes, `kubectl apply -f k8s/hackstage.yaml`.

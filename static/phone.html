@@ -21,6 +21,18 @@
   .msg time { color:var(--mute); font-size:12px; }
   @keyframes flash { from { box-shadow:0 0 0 5px rgba(52,211,153,.55); } to { box-shadow:0 0 0 0 transparent; } }
   button { width:100%; padding:13px; border-radius:12px; border:1px solid var(--accent); background:var(--accent); color:#06122e; font:inherit; font-weight:700; }
+  .ping { border-left:5px solid var(--accent); display:grid; gap:8px; }
+  .ping h2 { margin:0; font-size:19px; }
+  .ping select { width:100%; padding:12px; border-radius:12px; border:1px solid var(--line); background:var(--s2); color:var(--text); font:inherit; }
+  .ping .ghost, button.ghost { background:transparent; color:var(--text); border-color:var(--line); }
+  .friend { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
+  .friend:last-child { border-bottom:0; }
+  .friend b { flex:1; }
+  .friend button { width:auto; padding:9px 16px; }
+  .status { font-size:14px; color:var(--mute); margin-top:6px; }
+  .status.ok { color:var(--ok); }
+  .switch { display:flex; gap:10px; align-items:center; color:var(--mute); font-size:14px; margin-top:10px; }
+  .switch input { width:20px; height:20px; accent-color:var(--accent); }
   .empty { text-align:center; padding:26px 10px; border:2px dashed var(--line); border-radius:14px; color:var(--mute); }
   .empty b { display:block; color:var(--text); font-size:17px; margin-bottom:4px; }
   .err { color:#fb7185; }
@@ -31,6 +43,14 @@
 <main>
   <div class="card mute" id="intro">If one of your group is lost and festival security confirms they have been found, you get a message here. Keep this page open, or turn on alerts below.</div>
   <button id="alerts" type="button" hidden>Turn on phone alerts</button>
+  <div id="pings" aria-live="assertive"></div>
+  <div class="card" id="find" hidden>
+    <h2 style="margin:0 0 4px;font-size:18px">Find a friend</h2>
+    <p class="mute" style="margin:0 0 8px">Tap Ping and their phone buzzes. They choose whether to answer and only tell you an area, never an exact location.</p>
+    <div id="friends"></div>
+    <div id="sent" aria-live="polite"></div>
+    <label class="switch"><input type="checkbox" id="mute"> Don't let my group ping me</label>
+  </div>
   <div id="list" aria-live="polite"></div>
   <p class="mute" style="text-align:center">Only your group's messages appear here. Nothing about faces is shared.</p>
 </main>
@@ -78,6 +98,45 @@ $('#alerts').onclick = async () => {
     } catch (e) { /* push is optional: the open page still notifies */ }
   }
 };
+// ---- friend ping ----
+function h(tag, cls, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) e.append(typeof k === 'string' ? document.createTextNode(k) : k); return e; }
+const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? 'just now' : `${m} min ago`; };
+let seenPings = null;
+async function post(path, body) {
+  const r = await fetch(`/api/m/${encodeURIComponent(token)}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || 'Could not do that');
+  return d;
+}
+function renderPing(st) {
+  $('#find').hidden = !st.friends.length;
+  // incoming pings that still wait for an answer
+  const open = st.incoming.filter((p) => p.status === 'sent');
+  $('#pings').replaceChildren(...open.map((p) => {
+    const sel = h('select'); sel.append(h('option', '', 'Tell them where you are…')); sel.firstChild.value = '';
+    for (const a of st.answers) { const o = h('option', '', a.label); o.value = a.id; sel.append(o); }
+    sel.onchange = async () => { if (!sel.value) return; try { await post(`ping/${p.id}/answer`, { answer: sel.value }); poll(); } catch (e) { alert(e.message); } };
+    const no = h('button', 'ghost', 'Not now'); no.type = 'button';
+    no.onclick = async () => { try { await post(`ping/${p.id}/answer`, { answer: 'cant_now' }); poll(); } catch (e) { alert(e.message); } };
+    return h('div', 'card ping', h('h2', '', `${p.from} is looking for you`), h('div', 'mute', `Asked ${ago(p.ts)}. Only the area you pick is shared.`), sel, no);
+  }));
+  const ids = new Set(open.map((p) => p.id));
+  if (seenPings && [...ids].some((i) => !seenPings.has(i))) { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); }
+  seenPings = ids;
+  // who I can ping, and how my pings went
+  const last = new Map(); for (const o of st.outgoing) if (!last.has(o.to)) last.set(o.to, o);
+  $('#friends').replaceChildren(...st.friends.map((f) => {
+    const b = h('button', '', 'Ping'); b.type = 'button';
+    b.onclick = async () => { b.disabled = true; try { await post('ping', { to: f.id }); poll(); } catch (e) { alert(e.message); b.disabled = false; } };
+    return h('div', 'friend', h('b', '', f.name), b);
+  }));
+  $('#sent').replaceChildren(...st.outgoing.map((o) => h('div', 'status' + (o.status === 'answered' ? ' ok' : ''),
+    o.status === 'answered' ? `${o.text} (${ago(o.answered_ts)})` : `Asked ${o.to} ${ago(o.ts)}. Waiting for an answer…`)));
+  $('#mute').checked = !!st.mute_pings;
+}
+$('#mute').onchange = async (e) => { try { await post('mute-pings', { mute: e.target.checked }); } catch (x) { alert(x.message); } };
+const _poll = poll;
+poll = async function () { await _poll(); if (state) renderPing(state); };
 poll(); setInterval(poll, 4000);
 </script>
 </body>

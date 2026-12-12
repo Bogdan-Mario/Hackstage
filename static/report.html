@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#120e16">
+<title>Report a problem</title>
+<style>
+  :root { --bg:#120e16; --s1:#1a1520; --s2:#231c2b; --line:#2f2639; --text:#ece8ef; --mute:#9b90a6; --em:#2e8663; --bad:#c0485c; --warn:#c28d2c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:17px/1.5 system-ui,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { background:var(--s1); border-bottom:2px solid var(--em); padding:14px 18px; }
+  header b { display:block; font-size:12px; letter-spacing:1.4px; text-transform:uppercase; color:var(--mute); }
+  header h1 { margin:2px 0 0; font-size:22px; }
+  main { padding:16px; max-width:520px; margin:0 auto; display:grid; gap:14px; }
+  .emergency { background:rgba(192,72,92,.14); border:1px solid var(--bad); border-radius:10px; padding:12px 14px; font-weight:600; }
+  fieldset { border:0; margin:0; padding:0; display:grid; gap:8px; }
+  legend { font-weight:700; margin-bottom:8px; }
+  .cat { display:flex; align-items:center; gap:12px; padding:14px; border:1px solid var(--line); border-radius:10px; background:var(--s1); cursor:pointer; min-height:56px; }
+  .cat input { width:22px; height:22px; accent-color:var(--em); }
+  .cat:has(input:checked) { border-color:var(--em); background:rgba(46,134,99,.18); }
+  select, textarea { width:100%; padding:13px; border-radius:10px; border:1px solid var(--line); background:var(--s2); color:var(--text); font:inherit; }
+  label.f { display:grid; gap:6px; font-weight:700; }
+  .mute { color:var(--mute); font-size:13px; font-weight:400; }
+  button { width:100%; padding:16px; border-radius:10px; border:1px solid var(--em); background:var(--em); color:#fff; font:inherit; font-weight:700; font-size:18px; cursor:pointer; }
+  button[disabled] { opacity:.5; }
+  .hp { position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden; }
+  .done { text-align:center; padding:26px 14px; border:2px solid var(--em); border-radius:12px; display:none; }
+  .done h2 { margin:0 0 6px; }
+  .err { color:#e0828d; font-weight:600; min-height:1.4em; }
+</style>
+</head>
+<body>
+<header><b>Hackstage</b><h1>Report a problem</h1></header>
+<main>
+  <div class="emergency">In an emergency call 112 first. This page tells the festival staff; it is not an emergency line.</div>
+  <form id="f" autocomplete="off">
+    <fieldset id="cats"><legend>What is happening?</legend></fieldset>
+    <label class="f" style="margin-top:14px">Where?<select id="zone" required></select></label>
+    <label class="f" style="margin-top:14px">Anything staff should know? <span class="mute">Optional, short. No names or phone numbers please.</span>
+      <textarea id="note" rows="2" maxlength="120"></textarea></label>
+    <div class="hp" aria-hidden="true"><label>Website <input id="website" tabindex="-1" autocomplete="off"></label></div>
+    <p class="err" id="err" role="alert"></p>
+    <button id="send" type="submit" disabled>Send to staff</button>
+    <p class="mute" style="margin-top:10px">We do not ask for your name, number or a photo. Only the category, the place and your note are sent.</p>
+  </form>
+  <div class="done" id="done" role="status"><h2>Thank you</h2><p id="donetext">Staff have been told.</p><p class="mute">If it is urgent, call 112.</p></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let cat = null;
+function el(tag, props = {}, ...kids) { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); for (const x of kids) e.append(typeof x === 'string' ? document.createTextNode(x) : x); return e; }
+(async function init() {
+  const o = await (await fetch('/api/report/options')).json();
+  $('#note').maxLength = o.note_max;
+  for (const c of o.categories) {
+    const r = el('input', { type: 'radio', name: 'cat', value: c.id });
+    r.onchange = () => { cat = c.id; $('#send').disabled = false; };
+    $('#cats').append(el('label', { class: 'cat' }, r, el('span', {}, c.label)));
+  }
+  $('#zone').append(...o.zones.map((z) => el('option', { value: z }, z)));
+})();
+$('#f').onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (!cat) return;
+  $('#send').disabled = true; $('#err').textContent = '';
+  try {
+    const r = await fetch('/api/report', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ category: cat, zone: $('#zone').value, note: $('#note').value, website: $('#website').value }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { $('#err').textContent = d.detail || 'Could not send. If it is urgent, call 112.'; $('#send').disabled = false; return; }
+    $('#f').style.display = 'none';
+    $('#done').style.display = 'block';
+    $('#donetext').textContent = d.merged ? `Others reported this too (${d.reports || 'several'} reports). Staff are on it.` : 'Staff have been told.';
+  } catch (e) { $('#err').textContent = 'No connection. If it is urgent, call 112.'; $('#send').disabled = false; }
+};
+</script>
+</body>
+</html>

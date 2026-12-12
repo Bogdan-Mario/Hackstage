@@ -61,6 +61,42 @@ crowd:
     food:    {people: 4, hint: "Add a server or open another stand."}
     queue:   {people: 6, hint: "Check the entrance line and add staff."}
 
+# Phone alerts (app/analytics/phone.py): which events may buzz a staff phone, and how often. Everything else stays on the console.
+# Face matches (watchlist, missing, persons of interest) are NEVER pushed: a raw match is unconfirmed and a false one leaks a location.
+phone_alerts:
+  console_first_s: 30           # push only if nobody at the console took the event within this time (demo: HS_PHONE_CONSOLE_FIRST_S=0)
+  cooldown_s: 120               # at most one push per camera and event type in this time
+  cap_count: 5                  # at most this many pushes ...
+  cap_window_s: 600             # ... in this window; extra alerts become ONE "more alerts, open the console" push
+  max_age_s: 300                # never push an event older than this (a restart must not replay old alerts)
+  tiers:
+    1: [person_down_still, possible_fall, crowd_panic, unattended_bag, report_medical, report_fire, report_lost_child]
+    2: [restricted_area_entry, camera_tamper, crowd_density_high, report_security, report_suspicious]
+
+# Problem reports from phones (/report). Guests and staff pick a fixed category and a zone: no free identity data, no photo.
+# Repeat reports of the same thing in the same zone are merged into ONE event with a count, and the page is rate limited.
+reports:
+  per_person_max: 3             # reports one phone (IP address) may send ...
+  per_person_window_s: 600      # ... in this window
+  global_max: 30                # reports from everybody in the same window; extra ones get "busy, call 112 for emergencies"
+  merge_window_s: 600           # an open report of the same kind in the same zone this recent just gets +1
+  note_max: 120
+  categories:                   # label shown on the page -> event type created
+    medical:    {label: "Someone needs a medic", type: report_medical}
+    fire:       {label: "Fire or smoke", type: report_fire}
+    lost_child: {label: "Lost child", type: report_lost_child}
+    security:   {label: "Fight, theft or threat", type: report_security}
+    suspicious: {label: "Suspicious bag or behaviour", type: report_suspicious}
+  zones: [Main stage, Beach bar, Food court, Toilets north, Gate A, Camping, Info Point, Other / not sure]
+
+# Friend ping (app/friendping.py): one friend asks another in the same group where they are. The friend decides whether to answer
+# and only ever shares an area NAME (never GPS, never a track). Requests expire; nothing is stored after expire_s.
+friend_ping:
+  pair_cooldown_s: 120          # the same person may ping the same friend at most this often
+  person_max: 5                 # pings one person may send ...
+  person_window_s: 600          # ... in this window (anti-harassment)
+  expire_s: 1800                # a ping and its answer disappear after this long
+
 # Unattended bags: a bag that has not moved and has nobody near it for unattended_s raises a question for a human.
 bags:
   unattended_s: 30               # PETS/i-LIDS style rule: still and alone for 30 s (use a shorter value only for short demo clips)

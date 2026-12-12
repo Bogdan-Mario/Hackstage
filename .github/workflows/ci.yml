@@ -1,0 +1,177 @@
+# CI for Hackstage.
+#
+#   lint          shell scripts, YAML configs, k8s manifests and the compose file parse
+#   test          pytest on Python 3.11 (no demo data or models needed: face-engine tests that need the
+#                 locally built data/demo folder skip themselves)
+#   image         builds the Docker image, starts it with scripts/start.sh docker, checks the cameras run
+#   smoke-python  starts the bare-metal path with scripts/start.sh python --bg and checks it answers
+#
+# lint and test run on every push and pull request. image and smoke-python are heavier (full ~470 MB checkout,
+# ~300 MB model download, ~1.5 GB image), so they run on pull requests, on main and by hand (Actions tab > Run workflow).
+#
+# The image is NOT pushed to any registry: it contains ChokePoint footage (CC BY-NC 4.0, real faces), see the Dockerfile.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"   # insightface and onnxruntime wheels need 3.11
+  PYTHONUTF8: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts
+            configs
+            k8s
+            .github
+      - name: Shell scripts (syntax + shellcheck errors)
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+          shellcheck --version | head -2
+          shellcheck -S error scripts/*.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: YAML files parse
+        run: |
+          pip install --quiet pyyaml
+          python - <<'EOF'
+          import glob, sys, yaml
+          files = glob.glob("configs/*.yaml") + glob.glob("k8s/*.yaml") + glob.glob(".github/workflows/*.yml") + ["docker-compose.yml"]
+          bad = 0
+          for f in files:
+              try:
+                  list(yaml.safe_load_all(open(f, encoding="utf-8")))
+                  print("ok  ", f)
+              except Exception as e:
+                  print("FAIL", f, e); bad += 1
+          sys.exit(bad)
+          EOF
+      - name: Compose file is valid
+        run: docker compose config --quiet && docker compose --profile setup config --services
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # tests need no demo data or models: skip the ~470 MB data/ folder
+          sparse-checkout: |
+            app
+            configs
+            scripts
+            static
+            tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run tests
+        run: python -m pytest tests -q -rs --junitxml=pytest-report.xml
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report
+          path: pytest-report.xml
+          retention-days: 14
+
+  image:
+    needs: [lint, test]
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4   # full tree: the image includes the demo data
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (hackstage:demo)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: hackstage:demo
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Image size
+        run: docker image ls hackstage:demo
+      - name: Start with scripts/start.sh docker
+        run: scripts/start.sh docker
+      - name: Check the demo cameras run
+        run: |
+          sleep 10
+          scripts/start.sh status
+          curl -fsS http://127.0.0.1:8765/api/cameras | python3 -c '
+          import json, sys
+          cams = {c["id"]: c["status"] for c in json.load(sys.stdin)}
+          print(cams)
+          want = ["gate-1", "room-1", "door-crowd", "tamper-1"]   # bag-1 and panic-1 clips are not in the image
+          bad = [c for c in want if cams.get(c) != "running"]
+          sys.exit(f"not running: {bad}" if bad else 0)'
+          curl -fsS http://127.0.0.1:8765/ -o /dev/null
+          test "$(curl -fsS http://127.0.0.1:8765/api/groups | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" -gt 0
+      - name: Container log
+        if: always()
+        run: docker compose logs --no-color --tail 200 app || true
+      - name: Stop
+        if: always()
+        run: scripts/start.sh stop || true
+
+  smoke-python:
+    needs: [test]
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Cache face and pose models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.insightface
+            ~/.cache/rtmlib
+          key: models-buffalo_l-rtmpose-s-v1
+      - name: Start with scripts/start.sh python --bg
+        run: scripts/start.sh python --bg --cpu
+      - name: Check it answers
+        run: |
+          sleep 10
+          scripts/start.sh status
+          curl -fsS http://127.0.0.1:8765/api/cameras | python3 -c '
+          import json, sys
+          cams = {c["id"]: c["status"] for c in json.load(sys.stdin)}
+          print(cams)
+          bad = [c for c in ["gate-1", "room-1", "door-crowd"] if cams.get(c) != "running"]
+          sys.exit(f"not running: {bad}" if bad else 0)'
+      - name: Server log
+        if: always()
+        run: tail -n 200 data/run/server.log || true
+      - name: Stop
+        if: always()
+        run: scripts/start.sh stop || true

@@ -18,3 +18,7 @@
 | ABODA, 11 clips (local only) | bag-watcher tests | no licence file in the GitHub repo | local testing only, never committed or redistributed; ask the authors before any wider use |
 | UMN crowd-activity video (local only) | sudden-dispersal test (11 escape events) | licence not confirmed (UMN page not reachable) | local testing only, not redistributed |
 | Tamper demo clip (data/video/tamper_demo.mp4) | camera-tamper test with known truth | derived from ChokePoint (CC BY-NC 4.0) | tampering simulated by scripts/make_tamper_demo.py |
+| pywebpush, py-vapid | web push to phones | MPL-2.0 | used unmodified as libraries |
+| http-ece | push payload encryption | MIT | |
+| segno | QR code for the report page | BSD-3-Clause | |
+| cloudflared (Cloudflare quick tunnel) | temporary public HTTPS address | Apache-2.0 | a tool we run, not part of the repo; sends traffic through Cloudflare |

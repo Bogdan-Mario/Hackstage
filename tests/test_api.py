@@ -13,11 +13,13 @@ from app.matcher import Category, Confidence, Match
 from app.pipeline import Alert
 from app.service import Hub
 
-REF = next(Path("data/demo/watchlist/missing").glob("*/0.jpg"))
+REF = next(Path("data/demo/watchlist/missing").glob("*/0.jpg"), None)  # demo photos, built locally
 
 
 @pytest.fixture(scope="module")
 def engine():
+    if REF is None:
+        pytest.skip('needs data/demo (built from LFW, see README "Run"); not in the repo, so CI skips it')
     from app.engine import FaceEngine
     return FaceEngine()
 
@@ -148,3 +150,17 @@ def test_alert_review_can_be_undone(client):
     assert client.post("/api/alerts/cam-9/reopen").json()["status"] == "pending"
     assert client.get("/api/stats").json()["alerts_pending"] == 1
     assert "reopen" in [e["action"] for e in client.get("/api/audit").json()]
+
+
+def test_camera_vision_mode(client):
+    hub = api.app.state.hub
+    assert client.put("/api/cameras/nope/vision", json={"mode": "night"}).status_code == 404
+    hub.add_camera("cam-v", "data/video/synthetic_gate.mp4")
+    try:
+        assert client.put("/api/cameras/cam-v/vision", json={"mode": "x-ray"}).status_code == 422
+        assert client.put("/api/cameras/cam-v/vision", json={"mode": "night"}).json()["vision"] == "night"
+        assert {c["id"]: c["vision"] for c in client.get("/api/cameras").json()}["cam-v"] == "night"
+        assert client.put("/api/cameras/cam-v/vision", json={"mode": "smoke"}).json()["vision"] == "smoke"
+        assert "camera_vision" in [e["action"] for e in client.get("/api/audit").json()]
+    finally:
+        hub.remove_camera("cam-v")

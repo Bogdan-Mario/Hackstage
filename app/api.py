@@ -26,7 +26,8 @@ from app.config import CONFIG
 from app.enroll import EnrolError, embedding_from_image, enrol, enrol_folder
 from app.matcher import Category
 from app.notify import on_confirmed
-from app.service import Hub
+from app import accel
+from app.service import STREAM_FPS, Hub
 
 MAX_UPLOAD = 10 * 1024 * 1024
 TOKEN = os.environ.get("HS_TOKEN", "")  # optional shared operator token
@@ -76,14 +77,37 @@ async def lifespan(app: FastAPI):
         while True:
             await asyncio.sleep(3600)
             hub.purge_expired()
+            hub.db.purge_pings(time.time() - 3600)          # friend pings are gone after an hour at the latest
 
+    phone = None
+    if os.environ.get("HS_PHONE_ALERTS") == "1":      # opt-in: staff phone pushes (policy in configs/analytics.yaml)
+        from app.analytics.phone import PhoneAlerts
+        from app.notify import _webpush
+        phone = PhoneAlerts(hub, ANALYTICS["phone_alerts"], _webpush)
+        phone.start()
     task = asyncio.create_task(janitor())
     yield
     task.cancel()
+    if phone:
+        phone.stop_event.set()
     hub.shutdown()
 
 
 app = FastAPI(title="Hackstage", lifespan=lifespan)
+
+# Requests that arrive through a tunnel (Cloudflare adds these headers) may only reach a staff phone page and its push
+# endpoints. The console, cameras, watchlist and everything else answer "not found" from outside; local and LAN use is unchanged.
+_TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray", "x-forwarded-for")
+_PUBLIC_PREFIXES = ("/s/", "/api/s/", "/sw.js", "/report", "/api/report", "/m/", "/api/m/")
+
+
+@app.middleware("http")
+async def tunnel_guard(request: Request, call_next):
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    via_tunnel = any(h in request.headers for h in _TUNNEL_HEADERS) or host.endswith(".trycloudflare.com")
+    if via_tunnel and not request.url.path.startswith(_PUBLIC_PREFIXES):
+        return Response("not found", status_code=404)
+    return await call_next(request)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
@@ -94,7 +118,7 @@ def index():
 
 @app.get("/api/health")
 def health(hub: Hub = Depends(get_hub)):
-    return {"ok": True, "watchlist": len(hub.watchlist), "cameras": len(hub.cameras)}
+    return {"ok": True, "watchlist": len(hub.watchlist), "cameras": len(hub.cameras), "devices": accel.summary()}
 
 
 # ---- watchlist ----
@@ -395,7 +419,11 @@ def event_action(eid: str, action: str, request: Request, body: ActionIn | None 
     if action not in ev_mod.ACTIONS:
         raise HTTPException(404, f"action must be one of {', '.join(ev_mod.ACTIONS)}")
     actor = need(action)(request)
-    body = body or ActionIn()
+    return _do_event_action(hub, eid, action, actor, body or ActionIn())
+
+
+def _do_event_action(hub: Hub, eid: str, action: str, actor: str, body: ActionIn) -> dict:
+    """The one place an operator action is carried out (console and staff phone share it)."""
     try:
         row = ev_mod.act(hub.db, eid, action, actor, body.reason, body.note)
     except ev_mod.EventError as e:
@@ -466,8 +494,81 @@ def phone_feed(token: str, hub: Hub = Depends(get_hub)):
     if not me:
         raise HTTPException(404, "unknown link")
     msgs = [n for n in hub.db.list_notifications(50, me["id"]) if n["channel"] == "inbox"]
+    from app import friendping as fp
+    cfg = ANALYTICS["friend_ping"]
+    since = time.time() - cfg["expire_s"]
     return {"name": me["name"], "group": me["group_name"], "push": bool(me["push_sub"]),
-            "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""), "messages": msgs}
+            "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""), "messages": msgs,
+            "mute_pings": bool(me["mute_pings"]),
+            "friends": [{"id": m["id"], "name": m["name"]} for m in hub.db.group_mates(me["id"])],      # ids and names only, never tokens
+            "incoming": [{"id": p["id"], "from": p["from_name"], "ts": p["ts"], "status": p["status"]} for p in hub.db.pings_to(me["id"], since)],
+            "outgoing": [{"id": p["id"], "to": p["to_name"], "ts": p["ts"], "status": p["status"],
+                          "text": fp.answer_text(p["to_name"], p["answer"]) if p["answer"] else None, "answered_ts": p["answered_ts"]}
+                         for p in hub.db.pings_from(me["id"], since)],
+            "answers": fp.allowed_answers(ANALYTICS["reports"]["zones"])}
+
+
+class PingIn(BaseModel):
+    to: str = Field(max_length=16)
+
+
+class PingAnswerIn(BaseModel):
+    answer: str = Field(max_length=60)
+
+
+class MuteIn(BaseModel):
+    mute: bool
+
+
+@app.post("/api/m/{token}/ping", status_code=201)
+def friend_ping(token: str, body: PingIn, hub: Hub = Depends(get_hub)):
+    """Ask a friend in your group where they are. Their phone buzzes; they choose whether and what to answer."""
+    from app import friendping as fp
+    from app.notify import _webpush
+    me = hub.db.member_by_token(token)
+    if not me:
+        raise HTTPException(404, "unknown link")
+    mate = next((m for m in hub.db.group_mates(me["id"]) if m["id"] == body.to), None)
+    if not mate:
+        raise HTTPException(404, "that person is not in your group")
+    if mate["mute_pings"]:
+        raise HTTPException(409, f"{mate['name']} is not taking pings right now. Try the Info Point.")
+    why = fp.check_limits(hub.db, ANALYTICS["friend_ping"], me["id"], mate["id"])
+    if why:
+        raise HTTPException(429, why)
+    pid = secrets.token_hex(6)
+    hub.db.add_ping(pid, me["group_id"], me["id"], mate["id"])
+    pushed = _webpush(mate["push_sub"], f"{me['name']} is looking for you", "Open this to tell them where you are.",
+                      url=f"/m/{mate['token']}?ping={pid}", tag="ping") if mate["push_sub"] else "no_push"
+    hub.db.audit("friend", "ping", f"{me['id']}->{mate['id']} {pushed}")
+    return {"ok": True, "id": pid, "pushed": pushed}
+
+
+@app.post("/api/m/{token}/ping/{pid}/answer")
+def friend_ping_answer(token: str, pid: str, body: PingAnswerIn, hub: Hub = Depends(get_hub)):
+    """The pinged friend answers with an area name (or on my way / not now). Only they can answer their own ping."""
+    from app import friendping as fp
+    from app.notify import _webpush
+    me = hub.db.member_by_token(token)
+    p = hub.db.get_ping(pid)
+    if not me or not p or p["to_id"] != me["id"] or time.time() - p["ts"] > ANALYTICS["friend_ping"]["expire_s"]:
+        raise HTTPException(404, "that ping is not there any more")
+    if body.answer not in {a["id"] for a in fp.allowed_answers(ANALYTICS["reports"]["zones"])}:
+        raise HTTPException(422, "pick one of the offered answers")
+    hub.db.answer_ping(pid, body.answer)
+    asker = next((m for m in hub.db.group_mates(me["id"]) if m["id"] == p["from_id"]), None)
+    pushed = "no_push"
+    if asker and asker["push_sub"]:
+        pushed = _webpush(asker["push_sub"], "Found your friend", fp.answer_text(me["name"], body.answer), url=f"/m/{asker['token']}", tag="ping-answer")
+    hub.db.audit("friend", "ping_answer", f"{me['id']}->{p['from_id']} {body.answer if body.answer in fp.SPECIAL else 'zone'} {pushed}")
+    return {"ok": True}
+
+
+@app.post("/api/m/{token}/mute-pings")
+def friend_mute_pings(token: str, body: MuteIn, hub: Hub = Depends(get_hub)):
+    if not hub.db.set_mute_pings(token, body.mute):
+        raise HTTPException(404, "unknown link")
+    return {"ok": True, "mute_pings": body.mute}
 
 
 @app.post("/api/m/{token}/subscribe")
@@ -480,13 +581,150 @@ async def phone_subscribe(token: str, request: Request, hub: Hub = Depends(get_h
     return {"ok": True}
 
 
+# ---- problem reports from phones (public page; see app/analytics/reports.py for the abuse limits) ----
+from app.analytics import reports as rep_mod
+
+_LIMITER = rep_mod.ReportLimiter(ANALYTICS["reports"]["per_person_max"], ANALYTICS["reports"]["per_person_window_s"],
+                                 ANALYTICS["reports"]["global_max"])
+_REPORT_N = {"n": 0}
+
+
+class ReportIn(BaseModel):
+    category: str = Field(max_length=20)
+    zone: str = Field(max_length=40)
+    note: str | None = Field(default=None, max_length=400)
+    website: str | None = Field(default=None, max_length=200)      # honeypot: a human never sees or fills this
+
+
+def _client_of(request: Request) -> str:
+    fwd = request.headers.get("cf-connecting-ip") or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return fwd or (request.client.host if request.client else "unknown")
+
+
+@app.get("/report")
+def report_page():
+    return FileResponse(ROOT / "static/report.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/report/options")
+def report_options():
+    c = ANALYTICS["reports"]
+    return {"categories": [{"id": k, "label": v["label"]} for k, v in c["categories"].items()], "zones": c["zones"], "note_max": c["note_max"]}
+
+
+@app.post("/api/report", status_code=201)
+def send_report(body: ReportIn, request: Request, hub: Hub = Depends(get_hub)):
+    c = ANALYTICS["reports"]
+    if body.category not in c["categories"] or body.zone not in c["zones"]:
+        raise HTTPException(422, "unknown category or zone")
+    if body.website:                                                  # honeypot filled: pretend it worked, store nothing
+        return {"ok": True, "merged": False}
+    if not _LIMITER.allow(_client_of(request)):
+        raise HTTPException(429, "Too many reports right now. In an emergency call 112.")
+    now, note = time.time(), rep_mod.clean_note(body.note, c["note_max"])
+    etype = c["categories"][body.category]["type"]
+    same = [e for e in hub.db.recent_events(rep_mod.CAMERA, etype, now - c["merge_window_s"]) if e["zone"] == body.zone and e["status"] in ("new", "acknowledged")]
+    if same:                                                          # the same thing again: count it, do not alert again
+        e = same[0]
+        n = rep_mod.count_in(e["note"]) + 1
+        hub.db.update_event(e["id"], note=rep_mod.merged_note(n, e["note"]))
+        return {"ok": True, "merged": True, "reports": n}
+    _REPORT_N["n"] += 1
+    row = ev_mod.ingest(hub.db, ANALYTICS, rep_mod.build_event(c, body.category, body.zone, note, now, _REPORT_N["n"]))
+    hub.db.audit("guest", "report", f"{etype} {body.zone}")
+    return {"ok": True, "merged": row is None, "reports": 1}
+
+
+# ---- staff phones: one private link per device (the token is the credential), push alerts per the policy in phone.py ----
+class StaffDeviceIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+@app.post("/api/staff-devices", status_code=201)
+def add_staff_device(body: StaffDeviceIn, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    did, token = secrets.token_hex(4), secrets.token_urlsafe(16)
+    hub.db.add_staff_device(did, body.name.strip(), token)
+    hub.db.audit(actor, "staff_device_added", f"{did} {body.name.strip()}")
+    return {"id": did, "name": body.name.strip(), "path": f"/s/{token}"}
+
+
+@app.get("/api/staff-devices")
+def list_staff_devices(hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    return [{"id": d["id"], "name": d["name"], "subscribed": bool(d["push_sub"])} for d in hub.db.staff_devices()]
+
+
+@app.delete("/api/staff-devices/{did}", status_code=204)
+def delete_staff_device(did: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    hub.db.delete_staff_device(did)
+    hub.db.audit(actor, "staff_device_removed", did)
+
+
+@app.post("/api/staff-devices/{did}/test")
+def test_staff_device(did: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    from app.notify import _webpush
+    d = next((x for x in hub.db.staff_devices() if x["id"] == did), None)
+    if not d or not d["push_sub"]:
+        raise HTTPException(404, "no such device, or it has not allowed alerts yet")
+    status = _webpush(d["push_sub"], "Test alert", "Hackstage can reach this phone.", url=f"/s/{d['token']}", tag="test")
+    hub.db.add_phone_alert(d["id"], None, "Test alert", "Hackstage can reach this phone.", status)
+    return {"status": status}
+
+
+@app.get("/s/{token}")
+def staff_page(token: str):
+    return FileResponse(ROOT / "static/staff.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/s/{token}")
+def staff_feed(token: str, hub: Hub = Depends(get_hub)):
+    d = hub.db.staff_by_token(token)
+    if not d:
+        raise HTTPException(404, "unknown link")
+    return {"name": d["name"], "push": bool(d["push_sub"]), "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""),
+            "alerts": hub.db.list_phone_alerts(d["id"], 30)}
+
+
+_PHONE_FIELDS = ("id", "type", "title", "meaning", "dispatch_label", "camera_id", "zone", "ts_alert", "status", "note", "handled_by")
+
+
+@app.get("/api/s/{token}/events")
+def staff_events(token: str, hub: Hub = Depends(get_hub)):
+    """Open safety events for a staff phone: text only (no snapshot, no box), same list the console shows."""
+    if not hub.db.staff_by_token(token):
+        raise HTTPException(404, "unknown link")
+    rows = [ev_mod.decorate(r) for r in hub.db.list_events("open", 40)]
+    return {"events": [{k: r.get(k) for k in _PHONE_FIELDS} for r in rows], "false_alarm_reasons": list(ev_mod.FALSE_ALARM_REASONS)}
+
+
+@app.post("/api/s/{token}/events/{eid}/{action}")
+def staff_event_action(token: str, eid: str, action: str, body: ActionIn | None = None, hub: Hub = Depends(get_hub)):
+    """Act on an event from the phone with the operator role (never configure). Logged as `phone:<device name>`."""
+    d = hub.db.staff_by_token(token)
+    if not d:
+        raise HTTPException(404, "unknown link")
+    if action not in ev_mod.ACTIONS or action not in ANALYTICS["roles"]["operator"]:
+        raise HTTPException(404, f"action must be one of {', '.join(ev_mod.ACTIONS)}")
+    out = _do_event_action(hub, eid, action, f"phone:{d['name']}", body or ActionIn())
+    return {k: out.get(k) for k in (*_PHONE_FIELDS, "webhook")}
+
+
+@app.post("/api/s/{token}/subscribe")
+async def staff_subscribe(token: str, request: Request, hub: Hub = Depends(get_hub)):
+    sub = await request.json()
+    if not isinstance(sub, dict) or not str(sub.get("endpoint", "")).startswith("https://"):
+        raise HTTPException(422, "not a push subscription")
+    if not hub.db.set_staff_sub(token, json.dumps(sub)):
+        raise HTTPException(404, "unknown link")
+    return {"ok": True}
+
+
 @app.get("/api/alerts/{aid}/snapshot.jpg")
 def snapshot(aid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
-    row = next((a for a in hub.db.list_alerts(500) if a["id"] == aid), None)
+    row = hub.db.get_alert(aid)       # by id: the old lookup only searched the newest 500 alerts, so older photos 404ed
     if not row or not row["snapshot"] or not Path(row["snapshot"]).exists():
         raise HTTPException(404, "snapshot not found (may have expired)")
     hub.db.audit(actor, "view_snapshot", aid)
-    return FileResponse(row["snapshot"], media_type="image/jpeg")
+    return FileResponse(row["snapshot"], media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
 
 
 @app.get("/api/persons/{pid}/thumb.jpg")
@@ -559,8 +797,24 @@ def valid_source(src: str) -> bool:
 
 @app.get("/api/cameras")
 def cameras(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
-    return [{"id": c.cam_id, "source": c.source, "status": c.status, "fps": round(c.fps, 1)}
+    return [{"id": c.cam_id, "source": c.source, "status": c.status, "fps": round(c.fps, 1), "vision": c.vision}
             for c in hub.cameras.values()]
+
+
+class VisionIn(BaseModel):
+    mode: str = Field(pattern=r"^(off|night|smoke)$")
+
+
+@app.put("/api/cameras/{cid}/vision")
+def set_camera_vision(cid: str, body: VisionIn, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    """Night / smoke enhancement for one camera's live view and face matching (see app/vision.py)."""
+    cam = hub.cameras.get(cid)
+    if not cam:
+        raise HTTPException(404, "no such camera")
+    if cam.vision != body.mode:
+        cam.set_vision(body.mode)
+        hub.db.audit(actor, "camera_vision", f"{cid} {body.mode}")
+    return {"id": cid, "vision": cam.vision}
 
 
 @app.post("/api/cameras", status_code=201)
@@ -596,7 +850,7 @@ async def stream(cid: str, hub: Hub = Depends(get_hub), actor: str = Depends(aut
             if seq != last and jpg:
                 last = seq
                 yield b"--f\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
-            await asyncio.sleep(0.08)
+            await asyncio.sleep(0.5 / STREAM_FPS)   # poll at twice the encode rate: new frames go out promptly
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=f")
 

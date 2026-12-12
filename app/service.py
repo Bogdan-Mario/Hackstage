@@ -15,23 +15,37 @@ from app.engine import FaceEngine
 from app.matcher import Watchlist
 from app.pipeline import Alert, CameraPipeline, Detection
 from app.search import SearchManager
+from app.vision import MODES as VISION_MODES, enhance, tint_for_display
 
 
 STREAM_MAX_W = 800
+STREAM_FPS = float(os.environ.get("HS_STREAM_FPS", 15))   # frames per second sent to a browser tile
+VIEWER_TIMEOUT_S = 3.0          # stop encoding JPEGs this long after the last browser asked for one
+# OpenCV parallelises every resize/encode over all cores; with many camera and watcher threads doing that at once the
+# pools fight each other. A couple of threads per call is plenty for 800 px frames.
+cv2.setNumThreads(int(os.environ.get("HS_CV_THREADS", 2)))
 
 
-def draw(frame, dets: list[Detection]) -> None:
+def draw(frame, dets: list[Detection], scale: float = 1.0) -> None:
     for d in dets:
+        x1, y1, x2, y2 = (int(v * scale) for v in d.bbox)
         if d.match is None:  # bystander: neutral box, no label, nothing stored
-            cv2.rectangle(frame, d.bbox[:2], d.bbox[2:], (90, 160, 90), 1)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (90, 160, 90), 1)
             continue
         col = (60, 60, 255) if d.match.category.value == "suspect" else (0, 165, 255)
-        cv2.rectangle(frame, d.bbox[:2], d.bbox[2:], col, 3)
-        cv2.putText(frame, f"{d.match.name} {d.match.score:.2f}", (d.bbox[0], max(d.bbox[1] - 8, 14)),
+        cv2.rectangle(frame, (x1, y1), (x2, y2), col, 3)
+        cv2.putText(frame, f"{d.match.name} {d.match.score:.2f}", (x1, max(y1 - 8, 14)),
                     cv2.FONT_HERSHEY_SIMPLEX, .7, col, 2)
 
 
 class CameraWorker(threading.Thread):
+    """Reads one camera at its own pace. Heavy work never runs on this thread, so the video never stalls:
+
+    * face matching runs on a companion thread (`_face_loop`) that always takes the newest frame;
+    * the fall / density / scene watchers read `raw_frame()` from their own threads;
+    * a JPEG for the browser is only encoded while someone is watching, at STREAM_FPS.
+    """
+
     def __init__(self, cam_id: str, source: str, hub: "Hub", stride: int = 3):
         super().__init__(daemon=True, name=f"cam-{cam_id}")
         self.cam_id, self.source, self.hub, self.stride = cam_id, source, hub, stride
@@ -44,29 +58,78 @@ class CameraWorker(threading.Thread):
         self.last_frame_ts = 0.0   # wall clock of the last decoded frame (health panel, offline detection)
         self.reconnects = 0        # how many times a dropped live stream was re-opened
         self.latency_ms = 0.0      # time spent analysing the last analysed frame
-        self._raw: tuple = (None, 0)   # latest undrawn frame and a counter, for the fall watcher
+        self._raw: tuple = (None, 0)   # latest frame (never drawn on) and a counter, for the watchers
+        self._dets: list[Detection] = []   # latest face results, drawn on the stream
+        self._face_slot: tuple | None = None   # (frame, video time) waiting for the face thread
+        self._face_ready = threading.Event()
+        self._want_until = 0.0     # a browser asked for frames until this time
+        self._last_enc = 0.0
         # HS_FACE_CAMS="gate-1,door-crowd": only these cameras run face matching (empty = all). Cameras that exist for
         # falls, bags, tampering or panic have no use for it, and face analysis is the heaviest thing the app does.
         face_cams = [c for c in os.environ.get("HS_FACE_CAMS", "").split(",") if c]
         self.faces_on = not face_cams or cam_id in face_cams
+        # picture enhancement for dark or smoky scenes (app/vision.py); HS_NIGHT_CAMS / HS_SMOKE_CAMS set it at start
+        self.vision = "off"
+        for mode, var in (("night", "HS_NIGHT_CAMS"), ("smoke", "HS_SMOKE_CAMS")):
+            if cam_id in os.environ.get(var, "").split(","):
+                self.vision = mode
+
+    def set_vision(self, mode: str) -> None:
+        if mode not in VISION_MODES:
+            raise ValueError(f"vision mode must be one of {', '.join(VISION_MODES)}")
+        self.vision = mode
 
     def raw_frame(self):
         return self._raw
 
     def latest(self) -> tuple[int, bytes]:
+        self._want_until = time.time() + VIEWER_TIMEOUT_S   # someone is watching: keep the JPEGs coming
         return self._seq, self._jpg
 
     def _open(self):
         src = int(self.source) if self.source.isdigit() else self.source
         return cv2.VideoCapture(src), isinstance(src, str) and Path(src).is_file()
 
+    def _encode(self, frame) -> None:
+        dets = self._dets
+        fh, fw = frame.shape[:2]
+        if fw > STREAM_MAX_W:  # keep the browser stream light; detection ran on the full frame
+            scale = STREAM_MAX_W / fw
+            img = cv2.resize(frame, (STREAM_MAX_W, int(fh * scale)), interpolation=cv2.INTER_AREA)
+        else:
+            scale, img = 1.0, frame
+        mode = self.vision                      # picture filter for the viewer, applied after resizing (cheaper)
+        img = tint_for_display(enhance(img, mode), mode)
+        if img is frame and dets:
+            img = frame.copy()                  # the raw frame is shared: never draw on it
+        draw(img, dets, scale)
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 60])
+        if ok:
+            self._jpg, self._seq = buf.tobytes(), self._seq + 1
+
+    def _face_loop(self) -> None:
+        while not self.stop_event.is_set():
+            if not self._face_ready.wait(0.5):
+                continue
+            self._face_ready.clear()
+            frame, t = self._face_slot
+            frame = enhance(frame, self.vision)   # face matching sees the brightened or dehazed picture
+            with self.hub.engine_lock:   # waiting here is fine: only this thread waits, the video keeps playing
+                t_a = time.time()
+                faces = self.hub.engine.analyze(frame)
+                self.latency_ms = (time.time() - t_a) * 1000
+            self.hub.faces_checked += len(faces)
+            self._dets = self.pipeline.process(frame, faces, t)
+
     def run(self) -> None:
         cap, is_file = self._open()
         if not cap.isOpened():
             self.status = "error: cannot open source"
             return
+        if self.faces_on:
+            threading.Thread(target=self._face_loop, daemon=True, name=f"face-{self.cam_id}").start()
         src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        i, dets, t_fps, n = 0, [], time.time(), 0
+        i, t_fps, n = 0, time.time(), 0
         self.status = "running"
         while not self.stop_event.is_set():
             t0 = time.time()
@@ -87,26 +150,18 @@ class CameraWorker(threading.Thread):
                 if self.stop_event.is_set():
                     break
                 continue
-            self.last_frame_ts = time.time()
-            self._raw = (frame.copy() if self.cam_id in self.hub.fall_workers or self.cam_id in self.hub.density_workers or self.cam_id in self.hub.bag_workers or self.cam_id in self.hub.guard_workers else None, self._raw[1] + 1)
-            if self.faces_on and i % self.stride == 0 and self.hub.engine_lock.acquire(blocking=False):
-                # Never wait for the shared face engine: if another camera is using it, skip this frame so the video
-                # keeps moving (the face check simply runs a little less often on a busy machine).
-                t_a = time.time()
-                try:
-                    faces = self.hub.engine.analyze(frame)
-                finally:
-                    self.hub.engine_lock.release()
-                self.hub.faces_checked += len(faces)
-                dets = self.pipeline.process(frame, faces, i / src_fps)
-                self.latency_ms = (time.time() - t_a) * 1000
-            draw(frame, dets)
-            fh, fw = frame.shape[:2]
-            if fw > STREAM_MAX_W:  # keep the browser stream light; detection ran on the full frame
-                frame = cv2.resize(frame, (STREAM_MAX_W, int(fh * STREAM_MAX_W / fw)), interpolation=cv2.INTER_AREA)
-            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 60])
-            if ok:
-                self._jpg, self._seq = buf.tobytes(), self._seq + 1
+            self.last_frame_ts = t0
+            # safety watchers get the original picture (a filter must not hide a covered lens from the tamper check);
+            # cap.read() returns a fresh array, so sharing it needs no copy
+            self._raw = (frame, self._raw[1] + 1)
+            if self.faces_on and i % self.stride == 0:
+                # hand the newest frame to the face thread; if it is still busy, this replaces the one it has not
+                # started yet (the face check runs a little less often on a busy machine, the video does not slow down)
+                self._face_slot = (frame, i / src_fps)
+                self._face_ready.set()
+            if t0 < self._want_until and t0 - self._last_enc >= 1 / STREAM_FPS:
+                self._last_enc = t0
+                self._encode(frame)
             i += 1
             n += 1
             if time.time() - t_fps >= 2:

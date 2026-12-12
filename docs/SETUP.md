@@ -1,7 +1,9 @@
 # Running Hackstage on another PC
 
 Start with the checklist below, then pick A (Docker), B (Kubernetes) or C (plain Python). Section C is the one that has been
-run end to end on the team's Windows PC; A and B are written and syntax-checked but have not been run with the security watchers.
+run end to end on the team's Windows PC; A has been run end to end with Podman on Linux (via `scripts/start.sh docker`); B is written and syntax-checked but has not been run.
+
+**Shortcut:** `scripts/start.sh python` (C) or `scripts/start.sh docker` (A) does the steps below for you; `scripts/start.sh --help` lists the options.
 
 ## What the full demo needs (checklist)
 
@@ -28,6 +30,11 @@ A demo camera whose video file is missing is skipped silently; the rest still ru
 (install only one of onnxruntime / onnxruntime-gpu, they share a module name). `app/cuda_setup.py` registers the DLL folder; no CUDA toolkit install is needed.
 The models use the GPU by default and fall back to the CPU by themselves; `HS_DEVICE=cpu` forces the CPU. A 1660 Ti with driver 555 works with these wheels.
 
+**Optional Intel GPU / NPU (Core Ultra, Iris Xe, Arc)**: `scripts/start.sh python` does it automatically (`--no-intel` to skip). By hand:
+`pip uninstall onnxruntime` then `pip install -r requirements-intel.txt`; for the iGPU also install the compute runtime
+(Arch `intel-compute-runtime`, Ubuntu `intel-opencl-icd`). `GET /api/health` lists the device per model; see the README "Acceleration" section.
+The Docker image stays CPU-only.
+
 **Speed tip**: face matching is the heaviest job and cameras share one engine. `HS_FACE_CAMS` limits it to the cameras that need it (empty = every camera). On the dev PC this took six cameras from ~4 fps to ~29 fps. A game on the same GPU (e.g. World of Warcraft) slows everything: close it before a demo.
 
 **Hardware**: six cameras with all watchers is heavy (about 12 CPU cores busy on the dev PC). Close games, Docker Desktop and extra browser tabs, keep ONE dashboard tab open, and
@@ -53,7 +60,7 @@ Use a **fresh `HS_DB` for each run** (old alerts pile up otherwise). To start fr
 Tokens (`HS_TOKEN_VIEWER/OPERATOR/ADMIN`) are never stored in files; with none set, everyone is admin (demo only).
 
 **Known gaps (be honest with the judges):** bag detection misses small or overhead bags; panic thresholds were tuned on the UMN clips; intrusion and tailgating have only been tried on ChokePoint doorway footage;
-the density floor size is an assumption; the Docker/Kubernetes files have never been run (no image build, no cluster); there are no stored face-blurred video clips yet, only blurred snapshots.
+the density floor size is an assumption; the Docker image and compose file have been run with Podman on Linux, but no Kubernetes cluster run yet; there are no stored face-blurred video clips yet, only blurred snapshots.
 
 ## A. Docker (CPU, no Python install needed)
 The demo data is committed in the repo, so the image is built from the committed files (not from your working folder, which may hold old databases):
@@ -83,7 +90,7 @@ Tokens and the dispatch webhook go in a Secret, never in a file: `kubectl -n hac
 Reset: `kubectl delete ns hackstage` (also removes the volumes). It needs about 2 CPU cores and 3 GB RAM free; one replica only (SQLite, in-memory camera state).
 The pod runs as a non-root user with no extra privileges and a network policy that only admits the same namespace and an nginx ingress. For a GPU node you would need an NVIDIA
 base image and the `nvidia.com/gpu` resource: not done, the Kubernetes setup is CPU only.
-**Status:** the manifests parse and the seeding script is tested, but the image build and a cluster run have not been done yet (Docker Desktop was not running when this was written).
+**Status:** the manifests parse and the image builds and runs (tested with Podman), but a cluster run has not been done yet.
 
 ## C. No Docker
 ```
@@ -97,3 +104,12 @@ With an NVIDIA GPU, install `onnxruntime-gpu` instead of `onnxruntime` for speed
 ## Notes
 - The crowded ChokePoint clips (`door-crowd` camera) are not fetched automatically; add them by hand if wanted.
 - Face alerts and friend-group demo data are created in the dashboard or with `scripts/seed_groups.py` after the app is up.
+
+## Phones and the public address (optional)
+Needs: `pywebpush` and `segno` (in `requirements.txt`), `cloudflared` (free, no account: `winget install Cloudflare.cloudflared`), and push keys.
+1. Keys: `python scripts/make_vapid.py` creates `HS_VAPID_PUBLIC_KEY`, `HS_VAPID_PRIVATE_KEY`, `HS_VAPID_SUBJECT` as user environment variables (never in a file; open a new terminal after). Changing them makes every phone subscribe again.
+2. Start the app with `HS_PHONE_ALERTS=1` (optionally `HS_PHONE_CONSOLE_FIRST_S=10` to shorten the 30 s console-first wait for a demo).
+3. Tunnel: `cloudflared tunnel --no-autoupdate --url http://localhost:8765` prints an `https://….trycloudflare.com` address. It changes on every start. Only the phone pages are reachable through it (`/s/`, `/m/`, `/report`, their `/api/` parts and `/sw.js`); everything else answers 404.
+4. Staff phone: `POST /api/staff-devices` returns a private `/s/<token>` link; open it on the phone (iPhone: Safari, Share, Add to Home Screen, open from the icon, Allow alerts). Revoke with `DELETE /api/staff-devices/<id>`.
+5. Friends: `python scripts/seed_groups.py`, then open a member's `/m/<token>` link on each phone. Guests: `python scripts/report_qr.py https://<tunnel address>` makes the QR code for `/report`.
+Settings: `phone_alerts`, `reports`, `friend_ping`, `crowd` in `configs/analytics.yaml`. After the demo: stop the tunnel and delete the staff device.

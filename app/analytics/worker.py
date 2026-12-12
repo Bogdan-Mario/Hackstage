@@ -194,8 +194,9 @@ class SceneWorker(threading.Thread):
             d.mkdir(parents=True, exist_ok=True)
             path = d / f"{ev['event_id']}.jpg"
             img = blur_people(frame, people)
-            x, y, w, h = ev["bbox"]
-            cv2.rectangle(img, (x, y), (x + w, y + h), (0, 0, 255), 2)
+            if ev.get("bbox"):                          # panic and tamper are about the whole picture: no box
+                x, y, w, h = ev["bbox"]
+                cv2.rectangle(img, (x, y), (x + w, y + h), (0, 0, 255), 2)
             cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
             ev["snapshot"] = str(path)
         ev_mod.ingest(self.hub.db, self.cfg, ev)
