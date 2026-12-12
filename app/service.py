@@ -178,6 +178,7 @@ class Hub:
         self.engine = engine or FaceEngine(config)
         self.engine_lock = threading.Lock()
         self.watchlist = Watchlist(config)
+        self.repeats_held = 0   # repeat sightings not shown as new cards (see on_alert)
         for p in self.db.load_persons():
             self.watchlist.add(p)
         self.search = SearchManager(self.engine, self.engine_lock)
@@ -208,6 +209,11 @@ class Hub:
         self._listeners.discard(q)
 
     def on_alert(self, a: Alert) -> None:  # runs on a camera thread
+        # One card per person per camera while it waits for a decision: repeats would bury the queue
+        # (a looping demo clip made 286 cards in minutes). A new camera or a decided card lets the next one through.
+        if os.environ.get("HS_ALERT_REPEATS") != "1" and self.db.has_pending_alert(a.match.person_id, a.camera):
+            self.repeats_held += 1
+            return
         snap = Path(self.config.snapshot_dir) / f"{a.id}.jpg"
         snap.write_bytes(a.snapshot_jpg)
         row = dict(id=a.id, ts=a.ts, camera=a.camera, person_id=a.match.person_id, name=a.match.name,

@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hackstage – Festival Safety Console</title>
+<title>V.A.L.I. – Vision AI for Live Intervention</title>
+<link rel="icon" href="/static/vali-logo.svg" type="image/svg+xml">
 <style>
   :root {
     /* Pure Matte Obsidian & Charcoal Surfaces */
@@ -78,18 +79,7 @@
     flex-wrap: wrap;
   }
   .brand { display: flex; align-items: center; gap: 11px; }
-  .logo {
-    width: 34px;
-    height: 34px;
-    border-radius: var(--r-sm);
-    background: var(--em);
-    border: 1px solid var(--em-border);
-    color: #f2f7f4;
-    display: grid;
-    place-items: center;
-    font: 800 18px var(--display);
-    letter-spacing: -0.5px;
-  }
+  .logo { width: 36px; height: 36px; display: block; }
   .brand h1 { font: 700 16px/1.1 var(--display); letter-spacing: 0.7px; text-transform: uppercase; color: #f5f5f7; }
   .brand small { color: var(--mute); font-size: 11px; display: block; letter-spacing: 0.3px; }
 
@@ -813,10 +803,10 @@
 
 <header class="top">
   <div class="brand">
-    <div class="logo">H</div>
+    <img class="logo" src="/static/vali-logo.svg" alt="">
     <div>
-      <h1>Hackstage</h1>
-      <small>Festival Safety Console</small>
+      <h1>V.A.L.I.</h1>
+      <small>Vision AI for Live Intervention</small>
     </div>
   </div>
   <div class="stats" aria-live="polite">
@@ -1106,7 +1096,7 @@ async function loadStats() {
     $('#s-faces').textContent = s.faces_checked.toLocaleString();
     $('#chip-alerts').classList.toggle('on', s.alerts_pending > 0);
     const b = $('#b-alerts'); b.hidden = !s.alerts_pending; b.textContent = s.alerts_pending;
-    document.title = (s.alerts_pending ? `(${s.alerts_pending}) ` : '') + 'Hackstage – Festival Safety Console';
+    document.title = (s.alerts_pending ? `(${s.alerts_pending}) ` : '') + 'V.A.L.I. – Vision AI for Live Intervention';
   } catch (e) { /* keep last values */ }
 }
 

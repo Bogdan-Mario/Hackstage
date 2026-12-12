@@ -91,7 +91,7 @@ async def lifespan(app: FastAPI):
     hub.shutdown()
 
 
-app = FastAPI(title="Hackstage", lifespan=lifespan)
+app = FastAPI(title="V.A.L.I. – Vision AI for Live Intervention", lifespan=lifespan)
 
 # Requests that arrive through a tunnel (Cloudflare adds these headers) may only reach a staff phone page and its push
 # endpoints. The console, cameras, watchlist and everything else answer "not found" from outside; local and LAN use is unchanged.
@@ -617,8 +617,8 @@ def test_staff_device(did: str, hub: Hub = Depends(get_hub), actor: str = Depend
     d = next((x for x in hub.db.staff_devices() if x["id"] == did), None)
     if not d or not d["push_sub"]:
         raise HTTPException(404, "no such device, or it has not allowed alerts yet")
-    status = _webpush(d["push_sub"], "Test alert", "Hackstage can reach this phone.", url=f"/s/{d['token']}", tag="test")
-    hub.db.add_phone_alert(d["id"], None, "Test alert", "Hackstage can reach this phone.", status)
+    status = _webpush(d["push_sub"], "Test alert", "V.A.L.I. can reach this phone.", url=f"/s/{d['token']}", tag="test")
+    hub.db.add_phone_alert(d["id"], None, "Test alert", "V.A.L.I. can reach this phone.", status)
     return {"status": status}
 
 
