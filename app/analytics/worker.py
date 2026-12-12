@@ -1,0 +1,75 @@
+"""Background fall watcher for one camera (proof of concept).
+
+Takes the camera's latest raw frame a few times a second, finds body poses, runs the fall state machine and stores
+events in the operator queue. Starts only when HS_FALLS=1. Body pose only: no faces, no identities.
+Face blur in snapshots: the head region (from the nose/eye/ear keypoints) is blurred before the file is written.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from app.analytics import events as ev_mod
+from app.analytics.config import load_config, zone_rule
+from app.analytics.fall import FallDetector
+from app.analytics.pose import IouTracker, PoseBackend
+
+HEAD_KP = (0, 1, 2, 3, 4)
+
+
+def blur_heads(frame, observations) -> np.ndarray:
+    out = frame.copy()
+    for o in observations:
+        pts = o.kp[list(HEAD_KP)]
+        pts = pts[pts[:, 2] > 0.3][:, :2]
+        if len(pts) == 0:
+            continue
+        c = pts.mean(axis=0)
+        r = int(max(18, 1.6 * float(np.ptp(pts, axis=0).max()), 0.13 * o.bbox[3]))
+        x0, y0 = max(int(c[0]) - r, 0), max(int(c[1]) - r, 0)
+        x1, y1 = min(int(c[0]) + r, out.shape[1]), min(int(c[1]) + r, out.shape[0])
+        if x1 > x0 and y1 > y0:
+            out[y0:y1, x0:x1] = cv2.GaussianBlur(out[y0:y1, x0:x1], (0, 0), max(6, r // 2))
+    return out
+
+
+class FallWorker(threading.Thread):
+    def __init__(self, camera, hub, zone_type: str = "walkway", backend: PoseBackend | None = None):
+        super().__init__(daemon=True, name=f"fall-{camera.cam_id}")
+        self.camera, self.hub, self.zone_type = camera, hub, zone_type
+        self.cfg = load_config()
+        self.rule = zone_rule(self.cfg, zone_type)
+        self.backend = backend or PoseBackend()
+        self.detector = FallDetector(self.cfg, camera.cam_id)
+        self.tracker = IouTracker()
+        self.stop_event = threading.Event()
+
+    def run(self) -> None:
+        period = 1.0 / self.cfg["analysis_fps"]
+        t0 = time.time()
+        last_seq = -1
+        while not self.stop_event.wait(period):
+            frame, seq = self.camera.raw_frame()
+            if frame is None or seq == last_seq:
+                continue
+            last_seq = seq
+            t = time.time() - t0
+            obs = self.backend.detect(frame, t, self.tracker)
+            for ev in self.detector.update(t, obs, lambda o: (self.camera.cam_id, self.zone_type, self.rule)):
+                self._store(ev, frame, obs)
+
+    def _store(self, ev: dict, frame, obs) -> None:
+        now = time.time()
+        # the detector clock is relative to the worker start; the queue uses wall-clock time
+        ev = {**ev, "ts_start": now - ev["duration_s"], "ts_alert": now}
+        if ev["type"] != "cleared":
+            d = Path(self.hub.config.snapshot_dir)
+            d.mkdir(parents=True, exist_ok=True)
+            path = d / f"{ev['event_id']}.jpg"
+            cv2.imwrite(str(path), blur_heads(frame, obs), [cv2.IMWRITE_JPEG_QUALITY, 80])
+            ev["snapshot"] = str(path)
+        ev_mod.ingest(self.hub.db, self.cfg, ev)

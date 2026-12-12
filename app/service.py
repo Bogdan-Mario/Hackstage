@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 import time
 from pathlib import Path
@@ -43,6 +44,10 @@ class CameraWorker(threading.Thread):
         self.last_frame_ts = 0.0   # wall clock of the last decoded frame (health panel, offline detection)
         self.reconnects = 0        # how many times a dropped live stream was re-opened
         self.latency_ms = 0.0      # time spent analysing the last analysed frame
+        self._raw: tuple = (None, 0)   # latest undrawn frame and a counter, for the fall watcher
+
+    def raw_frame(self):
+        return self._raw
 
     def latest(self) -> tuple[int, bytes]:
         return self._seq, self._jpg
@@ -79,6 +84,7 @@ class CameraWorker(threading.Thread):
                     break
                 continue
             self.last_frame_ts = time.time()
+            self._raw = (frame.copy() if self.hub.falls_on else None, self._raw[1] + 1)
             if i % self.stride == 0:
                 t_a = time.time()
                 with self.hub.engine_lock:
@@ -113,6 +119,9 @@ class Hub:
             self.watchlist.add(p)
         self.search = SearchManager(self.engine, self.engine_lock)
         self.cameras: dict[str, CameraWorker] = {}
+        self.falls_on = os.environ.get("HS_FALLS") == "1"   # opt-in fall watcher (needs the pose model)
+        self.fall_workers: dict = {}
+        self._pose = None
         self.faces_checked = 0  # counter only: faces are compared in memory and then discarded
         self.started = time.time()
         self._listeners: set[asyncio.Queue] = set()
@@ -156,10 +165,20 @@ class Hub:
         w = CameraWorker(cam_id, source, self, stride)
         self.cameras[cam_id] = w
         w.start()
+        if self.falls_on:
+            from app.analytics.pose import PoseBackend
+            from app.analytics.worker import FallWorker
+            self._pose = self._pose or PoseBackend()   # one model shared by all cameras
+            fw = FallWorker(w, self, os.environ.get("HS_FALL_ZONE", "walkway"), self._pose)
+            self.fall_workers[cam_id] = fw
+            fw.start()
         return w
 
     def remove_camera(self, cam_id: str) -> bool:
         w = self.cameras.pop(cam_id, None)
+        fw = self.fall_workers.pop(cam_id, None)
+        if fw:
+            fw.stop_event.set()
         if w:
             w.stop_event.set()
         return w is not None

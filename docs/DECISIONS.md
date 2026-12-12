@@ -11,7 +11,7 @@ A per-track state machine on COCO-17 keypoints (upright / sitting / down / carri
 `configs/analytics.yaml`. Chosen over a trained fall classifier: explainable, tunable per zone type, no training data
 needed for the false-positive cases (sitting, crowd surfing, crouching). Tested on synthetic keypoints only so far.
 
-## D3. Pose model not yet chosen or downloaded
+## D3. Pose model: RTMPose-s via rtmlib (chosen, downloaded with the user's OK)
 Needs explicit permission (download). Candidates must be permissively licensed (RTMPose / MoveNet via ONNX). AGPL
 (Ultralytics YOLO) and non-commercial datasets are not adopted without asking.
 

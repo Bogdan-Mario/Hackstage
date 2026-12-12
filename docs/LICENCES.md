@@ -7,7 +7,7 @@
 | LFW | stranger pool for look-alike test | research use | |
 | DigiFace-1M | tried, dropped | see source | |
 | OpenCV, NumPy, SciPy, FastAPI, PyYAML | analytics + app | BSD / MIT / Apache | |
-| Pose model | not chosen yet | must be permissive | ask before download |
+| RTMPose-s + YOLOX (via rtmlib) | body pose + person boxes | Apache-2.0 | downloaded to ~/.cache/rtmlib, not in repo |
 | OmniFall, GMDCSA-24, CAUCAFall | planned fall test data | check each before use | not downloaded |
 | ShanghaiTech, UCF-QNRF, JHU-Crowd++, NWPU-Crowd | planned density data | check each before use | not downloaded |
 | Ultralytics YOLO | not used | AGPL-3.0 | ask first |
