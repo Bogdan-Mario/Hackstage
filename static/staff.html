@@ -24,6 +24,23 @@
   .empty { text-align:center; padding:26px 10px; border:2px dashed var(--line); border-radius:10px; color:var(--mute); }
   .empty b { display:block; color:var(--text); font-size:17px; margin-bottom:4px; }
   .ok { color:#86cfaa; }
+  h3 { margin:6px 2px 0; font-size:13px; letter-spacing:1px; text-transform:uppercase; color:var(--mute); }
+  .ev { border-left:5px solid var(--warn); display:grid; gap:6px; }
+  .ev.new { border-left-color:var(--bad); }
+  .ev.hit { box-shadow:0 0 0 2px var(--warn); }
+  .ev h2 { margin:0; font-size:18px; }
+  .ev .meaning { color:var(--mute); font-size:13px; }
+  .ev .facts { font-size:14px; }
+  .ev .note { font-size:13px; color:var(--mute); }
+  .tag { display:inline-block; font-size:11px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; padding:1px 8px; border-radius:99px; margin-right:6px; vertical-align:2px; border:1px solid var(--line); color:var(--mute); }
+  .tag.medical { color:#e0828d; border-color:rgba(196,59,75,.5); } .tag.security { color:#d9a74a; border-color:rgba(194,141,44,.5); } .tag.crowd { color:#86cfaa; border-color:var(--em); }
+  .acts { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:4px; }
+  .acts button { padding:11px 8px; font-size:15px; }
+  .acts .wide { grid-column:1 / -1; }
+  button.dispatch { background:#8a2f3f; border-color:#c0485c; }
+  button.dispatch.armed { background:#c0485c; }
+  button.ghost { background:transparent; color:var(--text); border-color:var(--line); }
+  select { width:100%; padding:11px; border-radius:10px; border:1px solid var(--line); background:var(--s2); color:var(--text); font:inherit; }
 </style>
 </head>
 <body>
@@ -32,8 +49,11 @@
   <div class="card">
     <p id="state" class="mute">Checking…</p>
     <button id="enable" type="button" hidden>Allow alerts on this phone</button>
-    <p class="mute" style="margin-top:10px">You get a buzz only for things that need someone on site right now. Messages say what, where and when: no photos, no names. Open the console for details.</p>
+    <p class="mute" style="margin-top:10px">You get a buzz only for things that need someone on site right now. Everything here is text: what, where and when, no photos and no names. You can act on events from this page; every action is logged with this phone's name.</p>
   </div>
+  <h3>Open events</h3>
+  <div id="events"></div>
+  <h3>Sent to this phone</h3>
   <div id="list"></div>
 </main>
 <script>
@@ -54,6 +74,50 @@ async function load() {
     el('h2', '', a.title), el('div', '', a.body), el('time', '', new Date(a.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (a.status === 'sent' ? '' : ' · ' + a.status))))
     : [el('div', 'empty', el('b', '', 'No alerts yet'), 'Alerts that reach this phone are listed here.')]));
 }
+const GROUP = { person_down_still: 'medical', possible_fall: 'medical', crowd_panic: 'crowd', crowd_density_high: 'crowd', queue_overload: 'crowd' };
+const WORDS = { new: 'Waiting for you', acknowledged: 'Seen, not yet sent', dispatched: 'Help sent' };
+const focusId = new URLSearchParams(location.search).get('e');
+let armed = null, busy = false;
+async function act(eid, action, body = {}) {
+  if (busy) return; busy = true;
+  try {
+    const r = await fetch(`/api/s/${encodeURIComponent(token)}/events/${encodeURIComponent(eid)}/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.detail || 'Could not do that'); }
+  } finally { busy = false; armed = null; loadEvents(); }
+}
+function card(e, reasons) {
+  const g = GROUP[e.type] || 'security';
+  const btn = (label, cls, fn) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; return b; };
+  const acts = el('div', 'acts');
+  if (e.status === 'new') acts.append(btn('Acknowledge', '', () => act(e.id, 'acknowledge')));
+  if (e.status === 'new' || e.status === 'acknowledged') {
+    const sure = armed === e.id;
+    acts.append(btn(sure ? 'Tap again to send' : (e.dispatch_label || 'Dispatch'), 'dispatch' + (sure ? ' armed' : ''), () => { if (sure) act(e.id, 'dispatch'); else { armed = e.id; loadEvents(); setTimeout(() => { if (armed === e.id) { armed = null; loadEvents(); } }, 4000); } }));
+  }
+  acts.append(btn('Resolve', 'ghost', () => act(e.id, 'resolve')));
+  if (e.status !== 'dispatched') {
+    const sel = el('select', 'wide'); sel.append(el('option', '', 'False alarm because…')); sel.firstChild.value = '';
+    for (const r of reasons) { const o = el('option', '', r.replace(/_/g, ' ')); o.value = r; sel.append(o); }
+    sel.onchange = () => { if (sel.value) act(e.id, 'false_alarm', { reason: sel.value }); };
+    acts.append(sel);
+  }
+  const where = e.zone && e.zone !== e.camera_id ? `${e.zone} (${e.camera_id})` : e.camera_id;
+  const c = el('div', `card ev ${e.status}${e.id === focusId ? ' hit' : ''}`,
+    el('h2', '', el('span', 'tag ' + g, g), e.title || e.type), el('div', 'meaning', e.meaning || ''),
+    el('div', 'facts', `${where} · ${new Date(e.ts_alert * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${WORDS[e.status] || e.status}`),
+    e.note ? el('div', 'note', e.note) : '', acts);
+  if (e.id === focusId) setTimeout(() => c.scrollIntoView({ block: 'center' }), 50);
+  return c;
+}
+async function loadEvents() {
+  if (busy) return;
+  try {
+    const r = await fetch(`/api/s/${encodeURIComponent(token)}/events`);
+    if (!r.ok) return;
+    const d = await r.json();
+    $('#events').replaceChildren(...(d.events.length ? d.events.map((e) => card(e, d.false_alarm_reasons)) : [el('div', 'empty', el('b', '', 'Nothing needs attention'), 'Open events appear here and you can act on them.')]));
+  } catch (e) { /* offline: keep what is shown */ }
+}
 $('#enable').onclick = async () => {
   try {
     const perm = await Notification.requestPermission();
@@ -65,7 +129,7 @@ $('#enable').onclick = async () => {
     load();
   } catch (e) { $('#state').textContent = 'Could not turn alerts on: ' + e.message; }
 };
-load(); setInterval(load, 10000);
+load(); loadEvents(); setInterval(load, 10000); setInterval(loadEvents, 4000);
 </script>
 </body>
 </html>

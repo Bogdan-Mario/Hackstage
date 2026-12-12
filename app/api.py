@@ -369,7 +369,11 @@ def event_action(eid: str, action: str, request: Request, body: ActionIn | None 
     if action not in ev_mod.ACTIONS:
         raise HTTPException(404, f"action must be one of {', '.join(ev_mod.ACTIONS)}")
     actor = need(action)(request)
-    body = body or ActionIn()
+    return _do_event_action(hub, eid, action, actor, body or ActionIn())
+
+
+def _do_event_action(hub: Hub, eid: str, action: str, actor: str, body: ActionIn) -> dict:
+    """The one place an operator action is carried out (console and staff phone share it)."""
     try:
         row = ev_mod.act(hub.db, eid, action, actor, body.reason, body.note)
     except ev_mod.EventError as e:
@@ -501,6 +505,30 @@ def staff_feed(token: str, hub: Hub = Depends(get_hub)):
         raise HTTPException(404, "unknown link")
     return {"name": d["name"], "push": bool(d["push_sub"]), "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""),
             "alerts": hub.db.list_phone_alerts(d["id"], 30)}
+
+
+_PHONE_FIELDS = ("id", "type", "title", "meaning", "dispatch_label", "camera_id", "zone", "ts_alert", "status", "note", "handled_by")
+
+
+@app.get("/api/s/{token}/events")
+def staff_events(token: str, hub: Hub = Depends(get_hub)):
+    """Open safety events for a staff phone: text only (no snapshot, no box), same list the console shows."""
+    if not hub.db.staff_by_token(token):
+        raise HTTPException(404, "unknown link")
+    rows = [ev_mod.decorate(r) for r in hub.db.list_events("open", 40)]
+    return {"events": [{k: r.get(k) for k in _PHONE_FIELDS} for r in rows], "false_alarm_reasons": list(ev_mod.FALSE_ALARM_REASONS)}
+
+
+@app.post("/api/s/{token}/events/{eid}/{action}")
+def staff_event_action(token: str, eid: str, action: str, body: ActionIn | None = None, hub: Hub = Depends(get_hub)):
+    """Act on an event from the phone with the operator role (never configure). Logged as `phone:<device name>`."""
+    d = hub.db.staff_by_token(token)
+    if not d:
+        raise HTTPException(404, "unknown link")
+    if action not in ev_mod.ACTIONS or action not in ANALYTICS["roles"]["operator"]:
+        raise HTTPException(404, f"action must be one of {', '.join(ev_mod.ACTIONS)}")
+    out = _do_event_action(hub, eid, action, f"phone:{d['name']}", body or ActionIn())
+    return {k: out.get(k) for k in (*_PHONE_FIELDS, "webhook")}
 
 
 @app.post("/api/s/{token}/subscribe")

@@ -97,7 +97,7 @@ class PhoneAlerts(threading.Thread):
                     title, body = compose(msg)
                     eid = msg["event"]["id"] if msg["kind"] == "alert" else None
                     for d in devices:
-                        status = self.send(d["push_sub"], title, body, url=f"/s/{d['token']}", tag=msg["event"]["type"] if eid else "summary")
+                        status = self.send(d["push_sub"], title, body, url=f"/s/{d['token']}" + (f"?e={eid}" if eid else ""), tag=msg["event"]["type"] if eid else "summary")
                         self.hub.db.add_phone_alert(d["id"], eid, title, body, status)
                         self.hub.db.audit("system", "phone_push", f"{eid or 'summary'} {d['name']} {status}")
             except Exception:                                  # a push problem must never stop the loop
