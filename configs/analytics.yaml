@@ -133,13 +133,17 @@ evidence:
 # Suspected fight: fast wrist movement toward another person, repeated. Body pose only.
 violence:
   analysis_fps: 4
-  near_ratio: 1.1                # people closer than this many body heights apart
+  near_ratio: 1.1                # for strikes: people closer than this many body heights apart
   strike_speed: 4.0              # wrist speed in torso lengths per second
   toward_cos: 0.5                # wrist must move toward the other person (1 = straight at them)
   speed_window_s: 0.6            # compare the wrist with where it was up to this long ago
   min_keypoint_conf: 0.3
   window_s: 3.0
   min_hits: 3                    # aggressive moments inside window_s before alerting
+  vigor_near_ratio: 1.6          # for the vigorous-movement cue people may be a little further apart
+  energy_speed: 1.0              # both people move their limbs at least this hard (torso lengths per second, body motion removed)
+  energy_window_s: 1.0           # compare with where the body was up to this long ago (needs about 4+ analysed frames per second)
+  energy_hits: 4                 # such moments inside window_s before alerting
   cooldown_s: 30
 
 # Knife, bat or scissors held in view (general COCO detector: misses small blades, cannot see guns).

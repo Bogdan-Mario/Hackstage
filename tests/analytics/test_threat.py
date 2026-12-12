@@ -13,6 +13,7 @@ def person(tid, x, wrist_dx=0.0, wrist_dy=0.0, h=300.0):
     """A standing person at x; the right wrist is offset from the shoulder by (wrist_dx, wrist_dy) pixels."""
     kp = np.zeros((17, 3))
     kp[:, 2] = 0.9
+    kp[:, 0], kp[:, 1] = x, 140.0                       # every keypoint travels with the body unless set below
     kp[5] = (x - 20, 100, 0.9); kp[6] = (x + 20, 100, 0.9)
     kp[11] = (x - 15, 190, 0.9); kp[12] = (x + 15, 190, 0.9)
     kp[9] = (x - 30, 150, 0.9)
@@ -62,3 +63,12 @@ def test_knife_alone_or_a_brief_flicker_is_ignored():
     w2 = WeaponWatch(CFG, "cam")
     ev += w2.update(0.0, [p, k], [p]) + w2.update(0.25, [p], [p])
     assert ev == []
+
+
+def test_two_people_walking_fast_together_are_not_a_fight():
+    """Whole-body movement moves the wrists too; only arm motion relative to the body counts."""
+    w, events = ViolenceWatch(CFG, "cam"), []
+    for k in range(24):
+        x = 100 + k * 40                       # 160 px per second: the whole body, wrists included, moves toward the other
+        events += w.update(k * 0.25, [person(1, x), person(2, x + 90)])
+    assert events == []

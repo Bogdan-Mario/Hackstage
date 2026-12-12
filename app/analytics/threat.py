@@ -33,6 +33,14 @@ def _scale(o) -> float:
     return max(o.bbox[3] * 0.3, 10.0)
 
 
+def _torso(o) -> np.ndarray:
+    """Where the upper body is: shoulder midpoint, else the box centre. Used to separate arm motion from walking."""
+    s = o.kp[list(SHOULDERS)]
+    if min(s[:, 2]) > 0.3:
+        return s[:, :2].mean(axis=0)
+    return np.array(_centre(o))
+
+
 def _centre(o) -> tuple[float, float]:
     return o.bbox[0] + o.bbox[2] / 2, o.bbox[1] + o.bbox[3] / 2
 
@@ -44,31 +52,51 @@ class ViolenceWatch:
         c = cfg["violence"]
         self.cfg, self.camera_id = c, camera_id
         self.fps = c["analysis_fps"]
-        self._wrists: dict[int, deque] = defaultdict(lambda: deque(maxlen=4))   # track -> recent (t, wrist xy, ok)
-        self._hits: dict[tuple, deque] = defaultdict(deque)                      # (a, b) -> times of aggressive frames
+        self._body: dict[int, deque] = defaultdict(lambda: deque(maxlen=6))     # track -> recent (t, keypoints, torso)
+        self._hits: dict[tuple, deque] = defaultdict(deque)                      # (a, b) -> times a wrist struck toward the other
+        self._vigor: dict[tuple, deque] = defaultdict(deque)                     # (a, b) -> times both moved their bodies hard
         self._last_alert = -1e9
         self._n = 0
 
     def _track(self, o, t: float) -> None:
-        self._wrists[o.track_id].append((t, o.kp[list(WRISTS), :2].copy(), o.kp[list(WRISTS), 2] > self.cfg["min_keypoint_conf"]))
+        self._body[o.track_id].append((t, o.kp.copy(), _torso(o)))
+
+    def _older(self, tid: int, t1: float, max_dt: float) -> list:
+        return [h for h in list(self._body[tid])[:-1] if 0 < t1 - h[0] <= max_dt]
+
+    def _energy(self, o) -> float:
+        """How hard this person is moving their limbs: mean keypoint speed relative to the body, in torso lengths per second."""
+        hist = self._body[o.track_id]
+        t1, kp, tor1 = hist[-1]
+        older = self._older(o.track_id, t1, self.cfg["energy_window_s"])
+        if not older:
+            return 0.0
+        t0, pk, tor0 = older[-1]                                  # the most recent earlier sample
+        ok = (kp[:, 2] > self.cfg["min_keypoint_conf"]) & (pk[:, 2] > self.cfg["min_keypoint_conf"])
+        if ok.sum() < 5:
+            return 0.0
+        v = np.linalg.norm(kp[:, :2] - pk[:, :2] - (tor1 - tor0), axis=1)[ok] / (t1 - t0)
+        return float(v.mean()) / _scale(o)
 
     def _strike(self, o, other) -> bool:
         """Is one of o's wrists moving fast and toward `other`? (history already holds the current frame)"""
-        hist = self._wrists[o.track_id]
+        hist = self._body[o.track_id]
         if len(hist) < 2:
             return False
-        t1, cur, ok = hist[-1]
-        older = [h for h in list(hist)[:-1] if 0 < t1 - h[0] <= self.cfg["speed_window_s"]]
+        t1, cur_kp, torso1 = hist[-1]
+        older = self._older(o.track_id, t1, self.cfg["speed_window_s"])
         if not older:
             return False
+        cur, ok = cur_kp[list(WRISTS), :2], cur_kp[list(WRISTS), 2] > self.cfg["min_keypoint_conf"]
         scale = _scale(o)
         bx, by, bw, bh = other.bbox
-        for t0, prev, prev_ok in older:              # any recent sample: the wrist may have swung out and be coming back
+        for t0, pk, torso0 in older:                    # any recent sample: the wrist may have swung out and be coming back
             dt = t1 - t0
+            prev, prev_ok = pk[list(WRISTS), :2], pk[list(WRISTS), 2] > self.cfg["min_keypoint_conf"]
             for i in range(2):
                 if not (ok[i] and prev_ok[i]):
                     continue
-                v = (cur[i] - prev[i]) / dt
+                v = ((cur[i] - prev[i]) - (torso1 - torso0)) / dt      # arm speed relative to the body, so walking is not a punch
                 sp = float(np.linalg.norm(v))
                 if sp / scale < self.cfg["strike_speed"]:
                     continue
@@ -81,42 +109,50 @@ class ViolenceWatch:
     def update(self, t: float, obs: list, **_) -> list[dict]:
         events: list[dict] = []
         alive = {o.track_id for o in obs}
-        for k in [k for k in self._wrists if k not in alive]:
-            del self._wrists[k]
+        for k in [k for k in self._body if k not in alive]:
+            del self._body[k]
         for o in obs:
             self._track(o, t)
-        agg: set[tuple] = set()
+        energy = {o.track_id: self._energy(o) for o in obs}
+        strikes: set[tuple] = set()
+        vigorous: set[tuple] = set()
         for i, a in enumerate(obs):
             for b in obs[i + 1:]:
                 ca, cb = _centre(a), _centre(b)
                 gap = math.hypot(ca[0] - cb[0], ca[1] - cb[1]) / max((a.bbox[3] + b.bbox[3]) / 2, 1.0)
+                pair = (min(a.track_id, b.track_id), max(a.track_id, b.track_id))
                 if gap <= self.cfg["near_ratio"] and (self._strike(a, b) or self._strike(b, a)):
-                    agg.add((min(a.track_id, b.track_id), max(a.track_id, b.track_id)))
-        for pair in agg:
-            self._hits[pair].append(t)
+                    strikes.add(pair)
+                if gap <= self.cfg["vigor_near_ratio"] and min(energy[a.track_id], energy[b.track_id]) >= self.cfg["energy_speed"]:
+                    vigorous.add(pair)
+        for store, now in ((self._hits, strikes), (self._vigor, vigorous)):
+            for pair in now:
+                store[pair].append(t)
         by_id = {o.track_id: o for o in obs}
-        for pair in list(self._hits):
-            q = self._hits[pair]
-            while q and t - q[0] > self.cfg["window_s"]:
-                q.popleft()
-            if not q:
-                del self._hits[pair]
-                continue
-            if len(q) >= self.cfg["min_hits"] and t - self._last_alert >= self.cfg["cooldown_s"]:
-                a, b = by_id.get(pair[0]), by_id.get(pair[1])
-                if not a or not b:
+        for store, need, why in ((self._hits, self.cfg["min_hits"], "fast arm movements toward another person"),
+                                 (self._vigor, self.cfg["energy_hits"], "moments of both people moving vigorously close together")):
+            for pair in list(store):
+                q = store[pair]
+                while q and t - q[0] > self.cfg["window_s"]:
+                    q.popleft()
+                if not q:
+                    del store[pair]
                     continue
-                self._last_alert = t
-                self._n += 1
-                x0, y0 = min(a.bbox[0], b.bbox[0]), min(a.bbox[1], b.bbox[1])
-                x1 = max(a.bbox[0] + a.bbox[2], b.bbox[0] + b.bbox[2])
-                y1 = max(a.bbox[1] + a.bbox[3], b.bbox[1] + b.bbox[3])
-                events.append({
-                    "event_id": f"evt-{self.camera_id}-fight-{self._n:06d}", "type": "violence_suspected",
-                    "camera_id": self.camera_id, "zone": self.camera_id, "track_id": pair[0],
-                    "duration_s": float(q[-1] - q[0]), "confidence": round(min(0.95, 0.5 + 0.08 * len(q)), 2),
-                    "bbox": [int(x0), int(y0), int(x1 - x0), int(y1 - y0)],
-                    "note": f"{len(q)} fast arm movements toward another person within {self.cfg['window_s']:.0f} s."})
+                if len(q) >= need and t - self._last_alert >= self.cfg["cooldown_s"]:
+                    a, b = by_id.get(pair[0]), by_id.get(pair[1])
+                    if not a or not b:
+                        continue
+                    self._last_alert = t
+                    self._n += 1
+                    x0, y0 = min(a.bbox[0], b.bbox[0]), min(a.bbox[1], b.bbox[1])
+                    x1 = max(a.bbox[0] + a.bbox[2], b.bbox[0] + b.bbox[2])
+                    y1 = max(a.bbox[1] + a.bbox[3], b.bbox[1] + b.bbox[3])
+                    events.append({
+                        "event_id": f"evt-{self.camera_id}-fight-{self._n:06d}", "type": "violence_suspected",
+                        "camera_id": self.camera_id, "zone": self.camera_id, "track_id": pair[0],
+                        "duration_s": float(q[-1] - q[0]), "confidence": round(min(0.9, 0.45 + 0.07 * len(q)), 2),
+                        "bbox": [int(x0), int(y0), int(x1 - x0), int(y1 - y0)],
+                        "note": f"{len(q)} {why} within {self.cfg['window_s']:.0f} s."})
         return events
 
 
