@@ -94,7 +94,7 @@ app = FastAPI(title="Hackstage", lifespan=lifespan)
 # Requests that arrive through a tunnel (Cloudflare adds these headers) may only reach a staff phone page and its push
 # endpoints. The console, cameras, watchlist and everything else answer "not found" from outside; local and LAN use is unchanged.
 _TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray", "x-forwarded-for")
-_PUBLIC_PREFIXES = ("/s/", "/api/s/", "/sw.js")
+_PUBLIC_PREFIXES = ("/s/", "/api/s/", "/sw.js", "/report", "/api/report")
 
 
 @app.middleware("http")
@@ -456,6 +456,60 @@ async def phone_subscribe(token: str, request: Request, hub: Hub = Depends(get_h
     if not hub.db.set_push_sub(token, json.dumps(sub)):
         raise HTTPException(404, "unknown link")
     return {"ok": True}
+
+
+# ---- problem reports from phones (public page; see app/analytics/reports.py for the abuse limits) ----
+from app.analytics import reports as rep_mod
+
+_LIMITER = rep_mod.ReportLimiter(ANALYTICS["reports"]["per_person_max"], ANALYTICS["reports"]["per_person_window_s"],
+                                 ANALYTICS["reports"]["global_max"])
+_REPORT_N = {"n": 0}
+
+
+class ReportIn(BaseModel):
+    category: str = Field(max_length=20)
+    zone: str = Field(max_length=40)
+    note: str | None = Field(default=None, max_length=400)
+    website: str | None = Field(default=None, max_length=200)      # honeypot: a human never sees or fills this
+
+
+def _client_of(request: Request) -> str:
+    fwd = request.headers.get("cf-connecting-ip") or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return fwd or (request.client.host if request.client else "unknown")
+
+
+@app.get("/report")
+def report_page():
+    return FileResponse(ROOT / "static/report.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/report/options")
+def report_options():
+    c = ANALYTICS["reports"]
+    return {"categories": [{"id": k, "label": v["label"]} for k, v in c["categories"].items()], "zones": c["zones"], "note_max": c["note_max"]}
+
+
+@app.post("/api/report", status_code=201)
+def send_report(body: ReportIn, request: Request, hub: Hub = Depends(get_hub)):
+    c = ANALYTICS["reports"]
+    if body.category not in c["categories"] or body.zone not in c["zones"]:
+        raise HTTPException(422, "unknown category or zone")
+    if body.website:                                                  # honeypot filled: pretend it worked, store nothing
+        return {"ok": True, "merged": False}
+    if not _LIMITER.allow(_client_of(request)):
+        raise HTTPException(429, "Too many reports right now. In an emergency call 112.")
+    now, note = time.time(), rep_mod.clean_note(body.note, c["note_max"])
+    etype = c["categories"][body.category]["type"]
+    same = [e for e in hub.db.recent_events(rep_mod.CAMERA, etype, now - c["merge_window_s"]) if e["zone"] == body.zone and e["status"] in ("new", "acknowledged")]
+    if same:                                                          # the same thing again: count it, do not alert again
+        e = same[0]
+        n = rep_mod.count_in(e["note"]) + 1
+        hub.db.update_event(e["id"], note=rep_mod.merged_note(n, e["note"]))
+        return {"ok": True, "merged": True, "reports": n}
+    _REPORT_N["n"] += 1
+    row = ev_mod.ingest(hub.db, ANALYTICS, rep_mod.build_event(c, body.category, body.zone, note, now, _REPORT_N["n"]))
+    hub.db.audit("guest", "report", f"{etype} {body.zone}")
+    return {"ok": True, "merged": row is None, "reports": 1}
 
 
 # ---- staff phones: one private link per device (the token is the credential), push alerts per the policy in phone.py ----

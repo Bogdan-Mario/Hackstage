@@ -74,7 +74,7 @@ async function load() {
     el('h2', '', a.title), el('div', '', a.body), el('time', '', new Date(a.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (a.status === 'sent' ? '' : ' · ' + a.status))))
     : [el('div', 'empty', el('b', '', 'No alerts yet'), 'Alerts that reach this phone are listed here.')]));
 }
-const GROUP = { person_down_still: 'medical', possible_fall: 'medical', crowd_panic: 'crowd', crowd_density_high: 'crowd', queue_overload: 'crowd' };
+const GROUP = { person_down_still: 'medical', possible_fall: 'medical', crowd_panic: 'crowd', crowd_density_high: 'crowd', queue_overload: 'crowd', report_medical: 'medical' };
 const WORDS = { new: 'Waiting for you', acknowledged: 'Seen, not yet sent', dispatched: 'Help sent' };
 const focusId = new URLSearchParams(location.search).get('e');
 let armed = null, busy = false;

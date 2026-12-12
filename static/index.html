@@ -1335,7 +1335,7 @@ $('#enrol').onsubmit = async (ev) => {
 /* ---------- safety events ---------- */
 const STATUS_WORDS = { new: 'Waiting for you', acknowledged: 'Seen, not yet sent', dispatched: 'Help sent', resolved: 'Resolved', false_alarm: 'False alarm', auto_cleared: 'Cleared by itself' };
 const EVT = { person_down_still: 'Person down and not moving', possible_fall: 'Possible fall' };
-const GROUP = { person_down_still: 'medical', possible_fall: 'medical', crowd_panic: 'crowd', crowd_density_high: 'crowd', queue_overload: 'crowd' };   // everything else is security
+const GROUP = { person_down_still: 'medical', possible_fall: 'medical', crowd_panic: 'crowd', crowd_density_high: 'crowd', queue_overload: 'crowd', report_medical: 'medical' };   // everything else is security
 const groupOf = (e) => GROUP[e.type] || 'security';
 const GROUP_WORDS = { medical: 'Medical', security: 'Security', crowd: 'Crowd' };
 let evFilter = 'all';
@@ -1355,7 +1355,7 @@ function eventCard(e) {
     el('h4', {}, el('span', { class: 'tag ' + groupOf(e) }, GROUP_WORDS[groupOf(e)]), e.title || EVT[e.type] || e.type), e.meaning ? el('p', { class: 'mute', style: 'margin:0 0 6px;font-size:13px' }, e.meaning) : '',
     el('dl', { class: 'facts' }, el('dt', {}, 'Where'), el('dd', {}, e.zone && e.zone !== e.camera_id ? `${e.zone} (${e.camera_id})` : e.camera_id),
       el('dt', {}, 'When'), el('dd', {}, `${clock(e.ts_alert)}, ${ago(e.ts_alert)}`),
-      el('dt', {}, 'Sure'), el('dd', {}, `${Math.round((e.confidence || 0) * 100)}%`),
+      ...(e.type.startsWith('report_') ? [el('dt', {}, 'Source'), el('dd', {}, 'Guest report, not seen by a camera')] : [el('dt', {}, 'Sure'), el('dd', {}, `${Math.round((e.confidence || 0) * 100)}%`)]),
       el('dt', {}, 'Status'), el('dd', {}, STATUS_WORDS[e.status] || e.status)),
     e.note ? el('div', { class: 'mute' }, e.note) : '', snap,
     el('div', { class: 'row' },
