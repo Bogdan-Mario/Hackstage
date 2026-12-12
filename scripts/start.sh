@@ -21,6 +21,7 @@
 # Options (docker only):
 #   --build         rebuild the image (it is built from the COMMITTED files: commit your changes first)
 #   --reset         wipe the containers' data volume first (fresh database)
+#   --intel         build and run the Intel iGPU image (hackstage:intel, OpenVINO) instead of the CPU one
 #
 # Any HS_* variable already set in your shell wins over the defaults below (e.g. HS_TOKEN_ADMIN=secret scripts/start.sh python).
 # Works on Linux, macOS and Git Bash on Windows.
@@ -113,7 +114,9 @@ demo_env() {  # sets defaults only where the caller has not set the variable alr
   : "${HS_DEMO:=1}" "${HS_DB:=data/demo_run.db}" "${HS_SNAPSHOTS:=data/run/snapshots}" "${HS_DEMO_WATCHLIST:=data/chokepoint/watchlist}"
   : "${HS_DEMO_VIDEO:=data/video/chokepoint_P1E_S1_C1.mp4}" "${HS_DEMO_VIDEO2:=data/video/fall_reel.mp4}"
   : "${HS_FALLS:=1}" "${HS_FALL_CAMS:=room-1}" "${HS_FALL_ZONE:=demo}"
-  export PYTHONUTF8=1 HS_DEMO HS_DB HS_SNAPSHOTS HS_DEMO_WATCHLIST HS_DEMO_VIDEO HS_DEMO_VIDEO2 HS_FALLS HS_FALL_CAMS HS_FALL_ZONE
+  # glibc gives every thread its own malloc arena; with ~50 threads that alone held ~55 MB of fragmented memory
+  : "${MALLOC_ARENA_MAX:=2}"
+  export PYTHONUTF8=1 MALLOC_ARENA_MAX HS_DEMO HS_DB HS_SNAPSHOTS HS_DEMO_WATCHLIST HS_DEMO_VIDEO HS_DEMO_VIDEO2 HS_FALLS HS_FALL_CAMS HS_FALL_ZONE
   if [[ "$minimal" == 1 ]]; then
     : "${HS_FACE_CAMS:=gate-1}"; export HS_FACE_CAMS
     return
@@ -197,29 +200,36 @@ find_engine() {
 }
 
 cmd_docker() {
-  local port=8765 build=0 reset=0 seed=1
+  local port=8765 build=0 reset=0 seed=1 intel=0
   while [[ $# -gt 0 ]]; do
     case $1 in
       --port) port=${2:?--port needs a number}; shift ;;
-      --build) build=1 ;; --reset) reset=1 ;; --no-seed) seed=0 ;;
+      --build) build=1 ;; --reset) reset=1 ;; --no-seed) seed=0 ;; --intel) intel=1 ;;
       -h|--help) usage ;; *) die "unknown option: $1 (see scripts/start.sh --help)" ;;
     esac
     shift
   done
   find_engine
   export HS_PORT=$port
-  if [[ "$build" == 1 ]] || ! $ENGINE image inspect "$IMAGE" >/dev/null 2>&1; then
+  local image=$IMAGE service=app accel=cpu profile=()
+  if [[ "$intel" == 1 ]]; then
+    image=hackstage:intel service=app-intel accel=intel profile=(--profile intel)
+    [[ -e /dev/dri/renderD128 ]] || die "--intel needs an Intel GPU at /dev/dri/renderD128"
+    RENDER_GID="$(stat -c %g /dev/dri/renderD128)"; export RENDER_GID
+  fi
+  if [[ "$build" == 1 ]] || ! $ENGINE image inspect "$image" >/dev/null 2>&1; then
     [[ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]] && \
       warn "you have uncommitted changes: the image is built from the last COMMIT, so they will not be in it"
-    say "building $IMAGE with $ENGINE from the committed files (~1.5 GB, a few minutes)"
-    git archive --format=tar HEAD | $ENGINE build -t "$IMAGE" -
+    say "building $image with $ENGINE from the committed files (a few minutes the first time)"
+    git archive --format=tar HEAD | $ENGINE build --build-arg ACCEL="$accel" -t "$image" -
   fi
-  [[ "$reset" == 1 ]] && { say "removing old containers and volumes"; "${COMPOSE[@]}" down -v; }
-  port_busy "$port" && ! "${COMPOSE[@]}" ps -q app 2>/dev/null | grep -q . && die "port $port is already in use (try --port 8766)"
-  say "starting the container with ${COMPOSE[*]}"
-  "${COMPOSE[@]}" up -d app
+  [[ "$reset" == 1 ]] && { say "removing old containers and volumes"; "${COMPOSE[@]}" --profile intel down -v >/dev/null 2>&1 || true; }
+  port_busy "$port" && ! "${COMPOSE[@]}" "${profile[@]}" ps -q "$service" 2>/dev/null | grep -q . && die "port $port is already in use (try --port 8766)"
+  mkdir -p "$RUN_DIR" && echo "$service" > "$RUN_DIR/docker-service"
+  say "starting $service with ${COMPOSE[*]}"
+  "${COMPOSE[@]}" "${profile[@]}" up -d "$service"
   if ! wait_healthy "$port" 900; then
-    "${COMPOSE[@]}" logs --tail 30 app >&2 || true
+    "${COMPOSE[@]}" "${profile[@]}" logs --tail 30 "$service" >&2 || true
     die "the container did not become healthy (see: scripts/start.sh logs)"
   fi
   if [[ "$seed" == 1 ]]; then
@@ -227,6 +237,7 @@ cmd_docker() {
     "${COMPOSE[@]}" --profile setup run --rm seed-groups || warn "seeding friend groups failed (the app still runs)"
   fi
   say "running: open http://localhost:$port   (stop: scripts/start.sh stop, fresh data: --reset)"
+  curl -fsS "http://127.0.0.1:$port/api/health" | sed -n 's/.*"roles":\({[^}]*}\).*/    models run on: \1/p'; echo
   say "note: the bag and panic cameras are skipped in the container (their clips cannot be redistributed)"
 }
 
@@ -236,12 +247,19 @@ cmd_stop() {
   local stopped=0
   if [[ -f "$PID_FILE" ]]; then
     local pid; pid="$(cat "$PID_FILE")"
-    if kill -0 "$pid" 2>/dev/null; then say "stopping the Python app (pid $pid)"; kill "$pid"; stopped=1; fi
+    if kill -0 "$pid" 2>/dev/null; then
+      say "stopping the Python app (pid $pid)"; kill "$pid"; stopped=1
+      # wait for it to exit: a quick restart would otherwise delete the database the old process still writes to
+      local i; for ((i = 0; i < 40; i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+      kill -0 "$pid" 2>/dev/null && { warn "still running after 10 s: forcing it"; kill -9 "$pid" 2>/dev/null || true; }
+    fi
     rm -f "$PID_FILE"
   fi
   if ( find_engine ) >/dev/null 2>&1; then
     find_engine
-    if "${COMPOSE[@]}" ps -q 2>/dev/null | grep -q .; then say "stopping the containers"; "${COMPOSE[@]}" down; stopped=1; fi
+    if "${COMPOSE[@]}" --profile intel ps -q 2>/dev/null | grep -q .; then
+      say "stopping the containers"; "${COMPOSE[@]}" --profile intel down; stopped=1
+    fi
   fi
   [[ "$stopped" == 1 ]] || say "nothing started by this script is running (a foreground run stops with Ctrl+C)"
 }
@@ -260,7 +278,8 @@ cmd_status() {
 cmd_logs() {
   if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then exec tail -f "$LOG_FILE"; fi
   find_engine
-  exec "${COMPOSE[@]}" logs -f app
+  local service; service="$(cat "$RUN_DIR/docker-service" 2>/dev/null || echo app)"
+  exec "${COMPOSE[@]}" --profile intel logs -f "$service"
 }
 
 case "${1:-}" in

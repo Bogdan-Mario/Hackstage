@@ -1,0 +1,11 @@
+# Keeps the GitHub Actions versions current (the Node 20 runtime deprecation is what this prevents next time).
+# Python packages are left to the team: a new insightface / onnxruntime can change face scores, so they are updated by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
