@@ -227,6 +227,12 @@ class Database:
         self._q("UPDATE group_members SET push_sub=? WHERE token=?", (sub_json, token))
         return bool(n)
 
+    def clear_member_push(self, member_id: str) -> None:
+        self._q("UPDATE group_members SET push_sub=NULL WHERE id=?", (member_id,))
+
+    def clear_staff_push(self, device_id: str) -> None:
+        self._q("UPDATE staff_devices SET push_sub=NULL WHERE id=?", (device_id,))
+
     def friends_of(self, person_id: str) -> list[dict]:
         """Other members of every group that has `person_id` (a watchlist person) as a member."""
         out = []

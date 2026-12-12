@@ -32,7 +32,8 @@ def compose(missing_name: str, camera: str, ts: float) -> tuple[str, str]:
 
 
 def _webpush(sub_json: str, title: str, body: str, url: str | None = None, tag: str | None = None) -> str:
-    """'sent', 'failed' or 'unconfigured'. Never raises: a broken push must not block the inbox message."""
+    """'sent', 'failed', 'expired' (the push service says the phone unsubscribed: forget it) or 'unconfigured'.
+    Never raises: a broken push must not block the inbox message."""
     key = os.environ.get("HS_VAPID_PRIVATE_KEY")
     if not key:
         return "unconfigured"
@@ -44,8 +45,9 @@ def _webpush(sub_json: str, title: str, body: str, url: str | None = None, tag: 
         webpush(json.loads(sub_json), json.dumps({"title": title, "body": body, "url": url, "tag": tag}), vapid_private_key=key,
                 vapid_claims={"sub": os.environ.get("HS_VAPID_SUBJECT", "mailto:security@example.org")})
         return "sent"
-    except Exception:  # expired subscription, offline, bad key
-        return "failed"
+    except Exception as e:  # expired subscription, offline, bad key
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        return "expired" if status in (404, 410) else "failed"
 
 
 def on_confirmed(db: Database, alert: dict) -> int:
@@ -60,6 +62,8 @@ def on_confirmed(db: Database, alert: dict) -> int:
         db.add_notification(f["group_id"], f["member_id"], alert["id"], title, body, "inbox", "delivered")
         if f["push_sub"]:
             status = _webpush(f["push_sub"], title, body)
+            if status == "expired":   # the phone unsubscribed or reinstalled: stop trying (the inbox still has it)
+                db.clear_member_push(f["member_id"])
             if status != "unconfigured":
                 db.add_notification(f["group_id"], f["member_id"], alert["id"], title, body, "webpush", status)
         told += 1

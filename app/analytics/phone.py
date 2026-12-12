@@ -99,6 +99,8 @@ class PhoneAlerts(threading.Thread):
                     for d in devices:
                         status = self.send(d["push_sub"], title, body, url=f"/s/{d['token']}" + (f"?e={eid}" if eid else ""), tag=msg["event"]["type"] if eid else "summary")
                         self.hub.db.add_phone_alert(d["id"], eid, title, body, status)
+                        if status == "expired":            # the phone unsubscribed: stop pushing to it
+                            self.hub.db.clear_staff_push(d["id"])
                         self.hub.db.audit("system", "phone_push", f"{eid or 'summary'} {d['name']} {status}")
             except Exception:                                  # a push problem must never stop the loop
                 continue

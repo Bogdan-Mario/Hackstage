@@ -1,0 +1,5 @@
+# Tools for checks and tests (CI installs these; not part of the image). Pinned so a new release cannot change CI results.
+ruff==0.17.7
+pyyaml==6.0.4
+pytest-cov==7.1.0
+pip-audit==2.10.0

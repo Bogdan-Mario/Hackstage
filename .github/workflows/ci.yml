@@ -1,14 +1,19 @@
-# CI for Hackstage.
+# CI for V.A.L.I. (code name Hackstage).
 #
 #   lint          shell scripts (bash -n, shellcheck), Python (ruff: syntax errors, undefined names, unused imports),
-#                 YAML configs / k8s manifests / workflows, the compose file
-#   test          pytest on Python 3.11 with coverage. Face tests use the committed ChokePoint photos and gate clip
-#                 (sparse checkout: ~30 MB instead of the ~470 MB data/ folder) and a cached face model.
+#                 the pages' JavaScript parses, YAML configs / k8s manifests / workflows, the compose file,
+#                 and a report-only scan of the pinned dependencies for known vulnerabilities (pip-audit)
+#   test          pytest on Python 3.11 with coverage (the build fails below COVERAGE_MIN). Face tests use the committed
+#                 ChokePoint photos and gate clip (sparse checkout: ~30 MB instead of the ~470 MB data/ folder) and a
+#                 cached face model. Dependencies come from requirements.lock (exact versions).
 #   image         builds the CPU and the Intel (OpenVINO) images; starts the CPU one with scripts/start.sh docker and
 #                 checks the cameras run. The runners have no Intel GPU, so the Intel image is built and import-checked only.
+#                 A report-only vulnerability scan of the CPU image (Trivy). On main and v* tags the tested image is saved
+#                 for the publish job.
 #   smoke-python  starts the bare-metal path with scripts/start.sh python --bg and checks it answers
-#   publish       on main and on v* tags, once everything above passed: pushes both images to ghcr.io
-#                 ghcr.io/bogdan-mario/hackstage:latest / :latest-intel, :sha-<commit>[-intel], :<version>[-intel] for tags
+#   publish       on main and on v* tags, once everything above passed: pushes the exact images the image job tested
+#                 (no rebuild) to ghcr.io/bogdan-mario/hackstage:latest / :latest-intel, :sha-<commit>[-intel],
+#                 :<version>[-intel] for tags
 #
 # lint and test run on every push and pull request. image and smoke-python are heavier, so they run on pull requests,
 # on main, on v* tags and by hand (Actions tab > Run workflow). Changes to Markdown files only do not start CI.
@@ -40,6 +45,7 @@ env:
   PYTHON_VERSION: "3.11"   # insightface and onnxruntime wheels need 3.11
   PYTHONUTF8: "1"
   IMAGE: ghcr.io/bogdan-mario/hackstage   # the same names as docker-compose.yml and scripts/start.sh
+  COVERAGE_MIN: "80"       # percent of app/ lines the tests must run; raise it as tests are added
 
 jobs:
   lint:
@@ -54,17 +60,36 @@ jobs:
             tests
             configs
             k8s
+            static
             .github
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - run: pip install --quiet pyyaml ruff
+      - run: pip install --quiet -r requirements-dev.txt
       - name: Shell scripts (syntax + shellcheck errors)
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
           shellcheck -S error scripts/*.sh
       - name: Python (syntax errors, undefined names, unused imports)
         run: ruff check --select E9,F63,F7,F82,F401 --target-version py311 --output-format github app scripts tests
+      - name: Page scripts parse (JavaScript syntax)
+        run: |
+          node -e '
+          const fs = require("fs"); let bad = 0;
+          for (const f of fs.readdirSync("static").filter((f) => f.endsWith(".html"))) {
+            const html = fs.readFileSync("static/" + f, "utf8");
+            for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+              try { new Function(m[1]); } catch (e) { console.log(`FAIL static/${f}: ${e.message}`); bad++; }
+            }
+          }
+          try { new Function(fs.readFileSync("static/sw.js", "utf8")); } catch (e) { console.log(`FAIL static/sw.js: ${e.message}`); bad++; }
+          process.exit(bad);'
+      - name: Known vulnerabilities in the pinned dependencies (report only)
+        continue-on-error: true
+        run: |
+          pip-audit --requirement requirements.lock --no-deps --disable-pip --progress-spinner off --format markdown > audit.md || true
+          { echo "### Dependency audit (pip-audit, report only)"; cat audit.md; } >> "$GITHUB_STEP_SUMMARY"
+          cat audit.md
       - name: YAML files parse
         run: |
           python - <<'EOF'
@@ -101,7 +126,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.txt
       - name: Cache the face model
         uses: actions/cache@v6
         with:
@@ -110,11 +137,9 @@ jobs:
             ~/.cache/hackstage/face-models
           key: face-buffalo_l-v1
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest-cov
+        run: pip install -r requirements.txt -r requirements-dev.txt -c requirements.lock
       - name: Run tests
-        run: python -m pytest tests -q -rs --junitxml=pytest-report.xml --cov=app --cov-report=term --cov-report=xml
+        run: python -m pytest tests -q -rs --junitxml=pytest-report.xml --cov=app --cov-report=term --cov-report=xml --cov-fail-under="$COVERAGE_MIN"
       - name: Test summary
         if: always()
         run: |
@@ -154,6 +179,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7   # full tree: the image includes the demo data
       - uses: docker/setup-buildx-action@v4
+      - name: Tags and labels (the ones publish will push)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+            suffix=${{ matrix.accel == 'intel' && '-intel' || '' }},onlatest=true
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+          labels: |
+            org.opencontainers.image.title=V.A.L.I. (${{ matrix.accel }})
+            org.opencontainers.image.description=Vision AI for Live Intervention: festival safety console (${{ matrix.accel }} image). Contains CC BY-NC 4.0 demo data.
       - name: Build image (ACCEL=${{ matrix.accel }})
         uses: docker/build-push-action@v7
         with:
@@ -161,7 +201,8 @@ jobs:
           load: true
           push: false
           build-args: ACCEL=${{ matrix.accel }}
-          tags: ${{ env.IMAGE }}:${{ matrix.accel == 'cpu' && 'latest' || 'latest-intel' }}   # the names start.sh uses
+          tags: ${{ steps.meta.outputs.tags }}   # includes :latest / :latest-intel, the names start.sh uses
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.accel }}
           cache-to: type=gha,mode=max,scope=${{ matrix.accel }}
       - name: Image size
@@ -196,6 +237,39 @@ jobs:
       - name: Stop
         if: always() && matrix.accel == 'cpu'
         run: scripts/start.sh stop || true
+      - name: Vulnerability scan of the image (report only)
+        if: matrix.accel == 'cpu'
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # v0.36.0, pinned by commit
+        with:
+          image-ref: ${{ env.IMAGE }}:latest
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+          output: trivy.txt
+      - name: Scan summary
+        if: matrix.accel == 'cpu'
+        run: |
+          { echo "### Image scan (Trivy, CRITICAL/HIGH with a fix available, report only)"; echo '```'; tail -n 60 trivy.txt 2>/dev/null || echo "no report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the tested image for publishing
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        run: |
+          echo "${{ steps.meta.outputs.tags }}" | grep -v '^$' > tags.txt
+          docker image inspect --format '{{.Id}}' "$(head -n1 tags.txt)" > image-id.txt
+          docker save $(cat tags.txt) | gzip -1 > image.tar.gz
+          ls -lh image.tar.gz; cat tags.txt image-id.txt
+      - name: Upload the tested image
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-${{ matrix.accel }}
+          path: |
+            image.tar.gz
+            tags.txt
+            image-id.txt
+          compression-level: 0   # already gzipped
+          retention-days: 1
 
   smoke-python:
     needs: [test]
@@ -205,6 +279,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2   # this action publishes no moving major tag
+        with:
+          enable-cache: true                 # the uv download cache: the app's packages are not fetched again every run
+          cache-dependency-glob: |
+            requirements*.txt
+            requirements.lock
       - name: Cache face and pose models
         uses: actions/cache@v6
         with:
@@ -253,38 +332,29 @@ jobs:
         if: ${{ !github.event.repository.private }}
         run: |   # temporary team decision; see the header of this file to make it strict again
           echo "::warning::Publishing from a PUBLIC repository: the image holds CC BY-NC 4.0 data with real faces (non-commercial use only)."
-      - uses: actions/checkout@v7   # full tree: the image includes the demo data
-      - uses: docker/setup-buildx-action@v4
+      - name: Download the image the image job tested
+        uses: actions/download-artifact@v8
+        with:
+          name: image-${{ matrix.accel }}
+      - name: Load it
+        run: |
+          gunzip -c image.tar.gz | docker load
+          test "$(docker image inspect --format '{{.Id}}' "$(head -n1 tags.txt)")" = "$(cat image-id.txt)"
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then   # only main moves :latest
+            grep -v -E ':latest(-intel)?$' tags.txt > t && mv t tags.txt
+          fi
+          cat tags.txt
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Tags
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            latest=false
-            suffix=${{ matrix.accel == 'intel' && '-intel' || '' }},onlatest=true
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=sha-
-            type=semver,pattern={{version}}
-          labels: |
-            org.opencontainers.image.title=V.A.L.I. (${{ matrix.accel }})
-            org.opencontainers.image.description=Vision AI for Live Intervention: festival safety console (${{ matrix.accel }} image). Contains CC BY-NC 4.0 demo data.
-      - name: Build and push (ACCEL=${{ matrix.accel }})
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: true
-          build-args: ACCEL=${{ matrix.accel }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.accel }}   # the image job just built it: this is almost all cache hits
+      - name: Push (no rebuild)
+        id: push
+        run: |
+          for t in $(cat tags.txt); do docker push "$t"; done
+          { echo 'tags<<EOF'; cat tags.txt; echo 'EOF'; } >> "$GITHUB_OUTPUT"
       - name: Summary
         run: |
-          { echo "### Published (${{ matrix.accel }}, repository ${{ github.event.repository.visibility }})"; echo '```'; echo "${{ steps.meta.outputs.tags }}"; echo '```'
+          { echo "### Published (${{ matrix.accel }}, repository ${{ github.event.repository.visibility }})"; echo '```'; echo "${{ steps.push.outputs.tags }}"; echo '```'
             echo "Pull: \`docker login ghcr.io\` (token with read:packages), then \`scripts/start.sh docker --pull\`."; } >> "$GITHUB_STEP_SUMMARY"

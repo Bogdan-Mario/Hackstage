@@ -15,14 +15,15 @@ ARG ACCEL=cpu
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential g++ && rm -rf /var/lib/apt/lists/*
 RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH PIP_DISABLE_PIP_VERSION_CHECK=1
-COPY requirements.txt requirements-intel.txt ./
+COPY requirements.txt requirements-intel.txt requirements.lock ./
 # 1. onnxruntime and onnxruntime-openvino ship the same module: keep exactly one.
 # 2. rtmlib and insightface pull in opencv-python and opencv-contrib-python next to the headless build: three copies of
 #    the same cv2 module (~250 MB). Keep only the headless one (no GUI in a container).
 # 3. Tests are not part of the image.
+# requirements.lock pins every package to the version CI tested (pip constraints: it limits versions, it adds nothing).
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install -r requirements.txt \
-    && if [ "$ACCEL" = intel ]; then pip uninstall -y onnxruntime && pip install --force-reinstall -r requirements-intel.txt; fi \
+    pip install -r requirements.txt -c requirements.lock \
+    && if [ "$ACCEL" = intel ]; then pip uninstall -y onnxruntime && pip install --force-reinstall -r requirements-intel.txt -c requirements.lock; fi \
     && CV=$(pip show opencv-python-headless | sed -n 's/^Version: //p') \
     && pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless \
     && pip install --no-deps "opencv-python-headless==$CV" \
