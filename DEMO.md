@@ -52,3 +52,5 @@ optional access token · legal review (GDPR / EU AI Act) needed before real depl
 - **Report a problem**: scan the QR code, send "Someone needs a medic" for Main stage; it appears as "Medical help requested (guest report)" and a second report becomes "2 reports".
 - **Find a friend**: two phones of the same group; Ping, the other phone buzzes and answers "I'm near Beach bar". Say: nobody is tracked, the friend decides, only an area name is shared.
 - Before the demo: start the tunnel, open the new addresses on the phones (the address changes on every tunnel start), delete the staff device afterwards.
+
+The 3-minute pitch, honest limits and likely questions are in `docs/PITCH.md`.
