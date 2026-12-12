@@ -23,7 +23,7 @@
 #   --build         build the image here instead (from the COMMITTED files: commit your changes first)
 #   --reset         wipe the containers' data volume first (fresh database)
 #   --intel         run the Intel iGPU image (:latest-intel, OpenVINO) instead of the CPU one
-# The images are private packages: pulling needs `docker login ghcr.io` (see docker-compose.yml); if the pull fails the
+# A private package needs `docker login ghcr.io` to pull (see docker-compose.yml); if the pull fails the
 # script builds the image here. HS_IMAGE / HS_IMAGE_INTEL pick another image or tag.
 #
 # Any HS_* variable already set in your shell wins over the defaults below (e.g. HS_TOKEN_ADMIN=secret scripts/start.sh python).
@@ -226,7 +226,7 @@ cmd_docker() {
     say "pulling $image"
     if ! $ENGINE pull "$image"; then
       [[ "$pull" == 1 ]] && die "could not pull $image (log in first: see the top of docker-compose.yml)"
-      warn "could not pull $image (private package: log in to ghcr.io, see docker-compose.yml); building it here instead"
+      warn "could not pull $image (if the package is private, log in to ghcr.io: see docker-compose.yml); building it here instead"
       build=1
     fi
   fi

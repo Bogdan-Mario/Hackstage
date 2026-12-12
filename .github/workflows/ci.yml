@@ -7,14 +7,15 @@
 #   image         builds the CPU and the Intel (OpenVINO) images; starts the CPU one with scripts/start.sh docker and
 #                 checks the cameras run. The runners have no Intel GPU, so the Intel image is built and import-checked only.
 #   smoke-python  starts the bare-metal path with scripts/start.sh python --bg and checks it answers
-#   publish       on main and on v* tags, once everything above passed: pushes both images to ghcr.io as PRIVATE packages
+#   publish       on main and on v* tags, once everything above passed: pushes both images to ghcr.io
 #                 ghcr.io/bogdan-mario/hackstage:latest / :latest-intel, :sha-<commit>[-intel], :<version>[-intel] for tags
 #
 # lint and test run on every push and pull request. image and smoke-python are heavier, so they run on pull requests,
 # on main, on v* tags and by hand (Actions tab > Run workflow). Changes to Markdown files only do not start CI.
 #
-# The images contain ChokePoint footage (CC BY-NC 4.0, real faces): they may only be published privately. publish stops
-# if the repository is public, and the package stays private (only people with access to the repository can pull it).
+# The images contain ChokePoint footage (CC BY-NC 4.0, real faces: non-commercial use, credit the authors). The team
+# TEMPORARILY allows publishing while the repository is public (it then only warns). To go back to private-only, turn the
+# warning step below into a failing one: replace "::warning::" with "::error::" and add "exit 1".
 
 name: CI
 
@@ -248,11 +249,10 @@ jobs:
       matrix:
         accel: [cpu, intel]
     steps:
-      - name: Refuse to publish from a public repository
+      - name: Warn when publishing from a public repository
         if: ${{ !github.event.repository.private }}
-        run: |
-          echo "::error::The image contains CC BY-NC data with real faces: it may only be published privately."
-          exit 1
+        run: |   # temporary team decision; see the header of this file to make it strict again
+          echo "::warning::Publishing from a PUBLIC repository: the image holds CC BY-NC 4.0 data with real faces (non-commercial use only)."
       - uses: actions/checkout@v7   # full tree: the image includes the demo data
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -286,5 +286,5 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.accel }}   # the image job just built it: this is almost all cache hits
       - name: Summary
         run: |
-          { echo "### Published (${{ matrix.accel }}, private)"; echo '```'; echo "${{ steps.meta.outputs.tags }}"; echo '```'
+          { echo "### Published (${{ matrix.accel }}, repository ${{ github.event.repository.visibility }})"; echo '```'; echo "${{ steps.meta.outputs.tags }}"; echo '```'
             echo "Pull: \`docker login ghcr.io\` (token with read:packages), then \`scripts/start.sh docker --pull\`."; } >> "$GITHUB_STEP_SUMMARY"

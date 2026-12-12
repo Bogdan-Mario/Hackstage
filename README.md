@@ -103,7 +103,7 @@ The demo data ships with the repository.
 git clone https://github.com/Bogdan-Mario/Hackstage && cd Hackstage
 
 scripts/start.sh python          # bare metal: creates .venv, installs, starts the full demo
-scripts/start.sh docker          # or in a container (Docker or Podman): pulls the private ghcr.io image, or builds it
+scripts/start.sh docker          # or in a container (Docker or Podman): pulls the ghcr.io image, or builds it
 ```
 
 Open **http://localhost:8765**, type an operator name top-right, and the first face alert appears after about 20 seconds.
@@ -245,5 +245,5 @@ Demo footage: the [ChokePoint dataset](https://zenodo.org/records/815657) (CC BY
 ## 📄 License
 
 No licence has been chosen for the code yet, so all rights are reserved by the authors for now. The bundled demo data and
-face models have their own non-commercial terms (see [docs/LICENCES.md](docs/LICENCES.md)), and **images containing them must
-not be pushed to public registries**.
+face models have their own **non-commercial** terms (see [docs/LICENCES.md](docs/LICENCES.md)); the published images include the
+demo data, so the same terms apply to them.

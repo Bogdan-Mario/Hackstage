@@ -66,9 +66,9 @@ the density floor size is an assumption; the Docker image and compose file have 
 Shortest: `scripts/start.sh docker` (pulls the image, starts, waits for health, seeds friend groups; `--intel` for an Intel iGPU, `--reset` for fresh data,
 `--pull` for the newest published image, `--build` to build it here instead).
 
-**Published images.** CI pushes both images from every green `main` (and `v*` tags) to GitHub's registry as **private** packages:
+**Published images.** CI pushes both images from every green `main` (and `v*` tags) to GitHub's registry:
 `ghcr.io/bogdan-mario/hackstage:latest` (CPU) and `:latest-intel` (Intel iGPU), plus `:sha-<commit>` tags. `docker-compose.yml` uses them.
-Pulling needs a GitHub login with access to the repository, once per machine:
+If the package is private, pulling needs a GitHub login with access to the repository, once per machine:
 ```
 gh auth refresh -s read:packages                                         # give the gh token the package scope
 gh auth token | docker login ghcr.io -u <your GitHub user> --password-stdin   # podman login works the same
@@ -81,8 +81,8 @@ databases), and so does `docker compose build app` / `sh scripts/build_image.sh`
 Reset to a clean demo: `docker compose --profile intel down -v`. The image keeps a read-only copy of the data (`/opt/seed/data`); on first start `scripts/docker_seed.py`
 copies it into the data volume and creates the database from `demo_seed.db` (fixing its Windows paths). The bag and panic cameras are skipped in the container
 (the ABODA and UMN clips are not redistributable); fall, face, crowd, intrusion, tailgating and tamper cameras all run. To add them, mount the clips at `data/bags/aboda/` and `data/panic/`.
-**Private only**: ChokePoint is CC BY-NC 4.0 with real faces, so never push the image to a public registry or make the package public.
-The publish job refuses to run if the repository is public.
+**Licence**: ChokePoint is CC BY-NC 4.0 with real faces: non-commercial use only, credit the authors. The team decided to
+publish from the public repository **temporarily**; the publish job only warns. To go back to private-only, see the header of `.github/workflows/ci.yml`.
 
 How the image and compose file are set up:
 - **Two-stage build**: compilers and pip stay in the build stage; the runtime has one OpenCV (headless) instead of three and no pytest
