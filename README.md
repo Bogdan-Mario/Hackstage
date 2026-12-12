@@ -2,7 +2,7 @@
 
 <img src="docs/assets/vali-logo.svg" width="120" alt="V.A.L.I. logo">
 
-# V.A.L.I.
+# V.A.L.I. vali
 
 ### Vision AI for Live Intervention
 
