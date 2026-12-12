@@ -96,6 +96,8 @@ class SearchJob:
     sightings: list[Sighting] = field(default_factory=list)
     started: float = field(default_factory=time.time)
     cancel: threading.Event = field(default_factory=threading.Event)
+    owner: str = ""
+    thread: threading.Thread | None = field(default=None, repr=False)
 
     def public(self) -> dict:
         ranked = sorted(self.sightings, key=lambda s: s.start)
@@ -109,20 +111,37 @@ class SearchJob:
         }
 
 
-class SearchManager:
-    MAX_JOBS = 20
+class SearchBusy(Exception):
+    """Too many searches are running; the caller should try again later."""
 
-    def __init__(self, engine: FaceEngine, lock: threading.Lock):
+
+class SearchManager:
+    MAX_JOBS = 20      # finished jobs kept for their results (oldest dropped first)
+    MAX_RUNNING = 2    # searches share the face model with the live cameras: more at once would slow every camera
+
+    def __init__(self, engine: FaceEngine, lock: threading.Lock, max_running: int | None = None):
         self.engine, self.lock = engine, lock
         self.jobs: dict[str, SearchJob] = {}
+        self._jobs_lock = threading.Lock()
+        self._slots = threading.BoundedSemaphore(max_running or self.MAX_RUNNING)
 
     def start(self, query: list[np.ndarray], video: str, threshold: float,
-              start_s: float = 0.0, end_s: float | None = None) -> SearchJob:
+              start_s: float = 0.0, end_s: float | None = None, owner: str = "") -> SearchJob:
+        """Start a search. A new search by the same `owner` replaces their unfinished one; other people's keep running.
+        Raises SearchBusy when MAX_RUNNING searches are already going."""
+        with self._jobs_lock:
+            for old in self.jobs.values():            # the same operator searching again: drop their previous one
+                if owner and old.owner == owner and old.status == "running":
+                    old.cancel.set()
+        if not self._slots.acquire(timeout=2.0):      # give a just-cancelled search a moment to let go of its slot
+            raise SearchBusy(f"{self.MAX_RUNNING} searches are already running, try again in a minute")
         job = SearchJob(uuid.uuid4().hex[:8], video)
-        for old in sorted(self.jobs.values(), key=lambda j: j.started)[:-self.MAX_JOBS + 1]:
-            old.cancel.set()
-            self.jobs.pop(old.id, None)
-        self.jobs[job.id] = job
+        job.owner = owner
+        with self._jobs_lock:
+            done = [j for j in sorted(self.jobs.values(), key=lambda j: j.started) if j.status != "running"]
+            for old in done[:max(0, len(self.jobs) + 1 - self.MAX_JOBS)]:
+                self.jobs.pop(old.id, None)
+            self.jobs[job.id] = job
 
         def run():
             try:
@@ -133,12 +152,30 @@ class SearchManager:
                 job.progress = 1.0 if job.status == "done" else job.progress
             except Exception as e:  # surface to the UI instead of dying silently
                 job.status, job.error = "error", str(e)
+            finally:
+                self._slots.release()
 
-        threading.Thread(target=run, daemon=True, name=f"search-{job.id}").start()
+        job.thread = threading.Thread(target=run, daemon=True, name=f"search-{job.id}")
+        job.thread.start()
         return job
 
+    def get(self, job_id: str) -> SearchJob | None:
+        with self._jobs_lock:
+            return self.jobs.get(job_id)
+
+    def cancel_all(self, join_s: float = 0.0) -> None:
+        """Stop every search; with join_s, wait that long for them to finish (shutdown: no model call left running)."""
+        with self._jobs_lock:
+            jobs = list(self.jobs.values())
+        for j in jobs:
+            j.cancel.set()
+        deadline = time.time() + join_s
+        for j in jobs:
+            if j.thread and j.thread.is_alive() and join_s:
+                j.thread.join(max(0.0, deadline - time.time()))
+
     def thumb(self, job_id: str, index: int) -> bytes | None:
-        job = self.jobs.get(job_id)
+        job = self.get(job_id)
         if not job:
             return None
         ranked = sorted(job.sightings, key=lambda s: s.start)

@@ -112,6 +112,14 @@ def test_search_rejects_bad_input(client):
     assert client.get("/api/search/nope").status_code == 404
 
 
+def test_search_starts_and_reports_status(client):
+    r = client.post("/api/search", data={"video": GATE_VIDEO.name}, files=[("files", jpg())])
+    assert r.status_code == 202, r.text
+    job = client.get(f"/api/search/{r.json()['job']}").json()
+    assert job["video"] == GATE_VIDEO.name and job["status"] in ("running", "done")
+    api.app.state.hub.search.cancel_all(join_s=10)
+
+
 def test_stats_cases_and_thumb(client):
     hub = api.app.state.hub
     r = client.post("/api/persons", data={"name": "MISSING-X", "category": "missing", "case_id": "C9"},

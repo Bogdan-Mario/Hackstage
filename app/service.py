@@ -7,7 +7,11 @@ import threading
 import time
 from pathlib import Path
 
-import cv2
+# Network cameras: TCP (no smeared frames on a lossy Wi-Fi) and a 5 s timeout, so a dead RTSP source cannot hang a
+# camera thread (and with it stop/remove) forever. Must be set before OpenCV opens the first stream.
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|timeout;5000000")
+
+import cv2  # noqa: E402
 
 from app.config import CONFIG, Config
 from app.db import Database
@@ -21,6 +25,7 @@ from app.vision import MODES as VISION_MODES, enhance, tint_for_display
 STREAM_MAX_W = 800
 STREAM_FPS = float(os.environ.get("HS_STREAM_FPS", 15))   # frames per second sent to a browser tile
 VIEWER_TIMEOUT_S = 3.0          # stop encoding JPEGs this long after the last browser asked for one
+RETRY_S = 2.0                   # wait between attempts to (re)open a camera source
 # OpenCV parallelises every resize/encode over all cores; with many camera and watcher threads doing that at once the
 # pools fight each other. A couple of threads per call is plenty for 800 px frames.
 cv2.setNumThreads(int(os.environ.get("HS_CV_THREADS", 2)))
@@ -64,6 +69,7 @@ class CameraWorker(threading.Thread):
         self._face_ready = threading.Event()
         self._want_until = 0.0     # a browser asked for frames until this time
         self._last_enc = 0.0
+        self.face_thread: threading.Thread | None = None
         # HS_FACE_CAMS="gate-1,door-crowd": only these cameras run face matching (empty = all). Cameras that exist for
         # falls, bags, tampering or panic have no use for it, and face analysis is the heaviest thing the app does.
         face_cams = [c for c in os.environ.get("HS_FACE_CAMS", "").split(",") if c]
@@ -118,38 +124,64 @@ class CameraWorker(threading.Thread):
                 t_a = time.time()
                 faces = self.hub.engine.analyze(frame)
                 self.latency_ms = (time.time() - t_a) * 1000
-            self.hub.faces_checked += len(faces)
+            self.hub.count_faces(len(faces))
             self._dets = self.pipeline.process(frame, faces, t)
 
-    def run(self) -> None:
+    def _set_status(self, status: str) -> None:
+        """Status for the health panel; a camera going down or coming back is written to the audit log (handover report)."""
+        if status != self.status:
+            if not (self.status == "starting" and status == "running"):   # a normal start is not news
+                self.hub.db.audit("system", "camera_status", f"{self.cam_id} {status}")
+            self.status = status
+
+    def _open_until_ready(self):
+        """Open the source; if it is not there (yet), keep trying instead of giving up, like a dropped stream."""
         cap, is_file = self._open()
-        if not cap.isOpened():
-            self.status = "error: cannot open source"
+        while not cap.isOpened():
+            cap.release()
+            self._set_status("reconnecting")
+            if self.stop_event.wait(RETRY_S):
+                return None, is_file
+            cap, is_file = self._open()
+        return cap, is_file
+
+    def run(self) -> None:
+        cap, is_file = self._open_until_ready()
+        if cap is None:
             return
         if self.faces_on:
-            threading.Thread(target=self._face_loop, daemon=True, name=f"face-{self.cam_id}").start()
+            self.face_thread = threading.Thread(target=self._face_loop, daemon=True, name=f"face-{self.cam_id}")
+            self.face_thread.start()
         src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         i, t_fps, n = 0, time.time(), 0
-        self.status = "running"
+        empty_reads = 0   # reads in a row that gave no frame, even right after rewinding a file
+        self._set_status("running")
         while not self.stop_event.is_set():
             t0 = time.time()
             ok, frame = cap.read()
             if not ok:
-                if is_file:  # loop demo files
+                empty_reads += 1
+                if is_file and empty_reads < 3:  # loop demo files
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                     continue
-                # a live stream dropped: keep trying (and count it for the health panel) instead of giving up
-                self.status = "reconnecting"
+                # a live stream dropped, or a file gives no frames even from the start (empty, broken or replaced):
+                # keep trying at a slow pace (and count it for the health panel) instead of giving up or spinning
+                self._set_status("reconnecting" if not is_file else "error: video gives no frames")
                 cap.release()
-                while not self.stop_event.wait(2.0):
-                    cap, _ = self._open()
+                cap = None
+                while not self.stop_event.wait(RETRY_S):
+                    cap, is_file = self._open()
                     if cap.isOpened():
                         self.reconnects += 1
-                        self.status = "running"
+                        empty_reads = 0
+                        self._set_status("running")
                         break
-                if self.stop_event.is_set():
+                    cap.release()
+                    cap = None
+                if self.stop_event.is_set() or cap is None:
                     break
                 continue
+            empty_reads = 0
             self.last_frame_ts = t0
             # safety watchers get the original picture (a filter must not hide a covered lens from the tamper check);
             # cap.read() returns a fresh array, so sharing it needs no copy
@@ -168,7 +200,8 @@ class CameraWorker(threading.Thread):
                 self.fps, n, t_fps = n / (time.time() - t_fps), 0, time.time()
             if is_file:  # pace files at real time
                 time.sleep(max(0.0, 1 / src_fps - (time.time() - t0)))
-        cap.release()
+        if cap is not None:
+            cap.release()
 
 
 class Hub:
@@ -192,6 +225,10 @@ class Hub:
         self.attention: dict = {}  # camera -> heightened-watch state while a zone there is amber/red
         self._pose = None
         self.faces_checked = 0  # counter only: faces are compared in memory and then discarded
+        self._stats_lock = threading.Lock()   # counters bumped from many camera / request threads
+        self.cam_lock = threading.Lock()      # adding / removing cameras (the dicts below change together)
+        self.report_seq = 0                   # guest reports so far (part of their event id)
+        self.db.on_event = self._on_event
         self.started = time.time()
         self._listeners: set[asyncio.Queue] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -199,6 +236,15 @@ class Hub:
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
+
+    def count_faces(self, n: int) -> None:
+        with self._stats_lock:
+            self.faces_checked += n
+
+    def next_report_seq(self) -> int:
+        with self._stats_lock:
+            self.report_seq += 1
+            return self.report_seq
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=100)
@@ -211,20 +257,34 @@ class Hub:
     def on_alert(self, a: Alert) -> None:  # runs on a camera thread
         # One card per person per camera while it waits for a decision: repeats would bury the queue
         # (a looping demo clip made 286 cards in minutes). A new camera or a decided card lets the next one through.
-        if os.environ.get("HS_ALERT_REPEATS") != "1" and self.db.has_pending_alert(a.match.person_id, a.camera):
-            self.repeats_held += 1
-            return
         snap = Path(self.config.snapshot_dir) / f"{a.id}.jpg"
-        snap.write_bytes(a.snapshot_jpg)
         row = dict(id=a.id, ts=a.ts, camera=a.camera, person_id=a.match.person_id, name=a.match.name,
                    category=a.match.category.value, case_id=a.match.case_id, score=round(a.match.score, 3),
                    confidence=a.match.confidence.value, snapshot=str(snap), status="pending",
                    attr_check=a.attr_check or None)
-        self.db.save_alert(row)
+        if os.environ.get("HS_ALERT_REPEATS") == "1":
+            self.db.save_alert(row)
+        elif not self.db.add_alert_unless_pending(row):   # check and insert in one step (two face threads may race)
+            with self._stats_lock:
+                self.repeats_held += 1
+            return
+        snap.write_bytes(a.snapshot_jpg)   # only once the card exists: a held repeat leaves no orphaned file
         self.db.audit("system", "alert", f"{a.id} {a.match.name} {a.match.score:.2f}")
-        if self._loop:
+        self._broadcast(row)
+
+    def _on_event(self, e: dict) -> None:
+        """A safety event was stored (any thread): tell open consoles at once instead of at their next poll."""
+        self._broadcast({"kind": "event", "id": e["id"], "type": e["type"], "camera_id": e["camera_id"],
+                         "ts_alert": e["ts_alert"]})
+
+    def _broadcast(self, msg: dict) -> None:
+        loop = self._loop
+        if loop and not loop.is_closed():
             for q in list(self._listeners):
-                self._loop.call_soon_threadsafe(self._offer, q, row)
+                try:
+                    loop.call_soon_threadsafe(self._offer, q, msg)
+                except RuntimeError:   # the event loop closed between the check and the call (shutdown)
+                    return
 
     @staticmethod
     def _offer(q: asyncio.Queue, row: dict) -> None:
@@ -234,6 +294,10 @@ class Hub:
             pass
 
     def add_camera(self, cam_id: str, source: str, stride: int = 3) -> CameraWorker:
+        with self.cam_lock:
+            return self._add_camera(cam_id, source, stride)
+
+    def _add_camera(self, cam_id: str, source: str, stride: int) -> CameraWorker:
         if cam_id in self.cameras:
             raise ValueError(f"camera {cam_id!r} already exists")
         w = CameraWorker(cam_id, source, self, stride)
@@ -295,21 +359,22 @@ class Hub:
             bw.start()
         return w
 
-    def remove_camera(self, cam_id: str) -> bool:
-        w = self.cameras.pop(cam_id, None)
-        fw = self.fall_workers.pop(cam_id, None)
-        if fw:
-            fw.stop_event.set()
-        bw = self.bag_workers.pop(cam_id, None)
-        if bw:
-            bw.stop_event.set()
-        dw = self.density_workers.pop(cam_id, None)
-        if dw:
-            dw.stop_event.set()
-            self.density = {k: v for k, v in self.density.items() if k[0] != cam_id}
-            self.attention.pop(cam_id, None)
-        if w:
-            w.stop_event.set()
+    def remove_camera(self, cam_id: str, join_s: float = 3.0) -> bool:
+        """Stop a camera and its watchers, and wait (briefly) until they have let go of the source: a webcam can then be
+        added again straight away, and a stopping watcher cannot write a reading for a camera that is gone."""
+        with self.cam_lock:
+            w = self.cameras.pop(cam_id, None)
+            threads = [t for t in (self.fall_workers.pop(cam_id, None), self.bag_workers.pop(cam_id, None),
+                                   self.density_workers.pop(cam_id, None), w) if t]
+        for t in threads:
+            t.stop_event.set()
+        deadline = time.time() + join_s
+        face = getattr(w, "face_thread", None)
+        for t in threads + ([face] if face else []):
+            if isinstance(t, threading.Thread) and t is not threading.current_thread() and t.is_alive():
+                t.join(max(0.0, deadline - time.time()))
+        self.density = {k: v for k, v in list(self.density.items()) if k[0] != cam_id}
+        self.attention.pop(cam_id, None)
         return w is not None
 
     def purge_expired(self) -> int:
@@ -322,5 +387,11 @@ class Hub:
         return len(paths)
 
     def shutdown(self) -> None:
-        for w in self.cameras.values():
-            w.stop_event.set()
+        """Stop every thread this hub started: cameras, their face threads and watchers, and footage searches."""
+        for cid in list(self.cameras):
+            self.remove_camera(cid, join_s=1.0)
+        for group in (self.fall_workers, self.bag_workers, self.density_workers):
+            for t in list(group.values()):
+                t.stop_event.set()
+        self.search.cancel_all(join_s=5.0)
+        self._loop = None

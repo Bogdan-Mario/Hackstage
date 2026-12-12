@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.analytics import events as ev_mod
 from app.analytics.config import load_config as load_analytics_config
@@ -25,6 +26,7 @@ from app.enroll import EnrolError, embedding_from_image, enrol, enrol_folder
 from app.matcher import Category
 from app.notify import on_confirmed
 from app import accel
+from app.search import SearchBusy
 from app.service import STREAM_FPS, Hub
 
 MAX_UPLOAD = 10 * 1024 * 1024
@@ -43,12 +45,32 @@ def get_hub(request: Request) -> Hub:
     return request.app.state.hub
 
 
+EVENT_RETENTION_H = float(os.environ.get("HS_EVENT_RETENTION_H", 72))    # safety events and their snapshots / clips
+LOG_RETENTION_H = float(os.environ.get("HS_LOG_RETENTION_H", 72))        # friend notifications, staff phone pushes
+AUDIT_RETENTION_H = float(os.environ.get("HS_AUDIT_RETENTION_H", 720))   # audit log (handover reports read it)
+
+
+def housekeeping(hub: Hub, now: float | None = None) -> dict:
+    """Hourly retention: nothing the app stores grows without bound over a festival weekend."""
+    now = now or time.time()
+    out = {"alerts": hub.purge_expired()}
+    files = hub.db.purge_events_older_than(now - EVENT_RETENTION_H * 3600)
+    for f in files:
+        Path(f).unlink(missing_ok=True)
+    out["event_files"] = len(files)
+    out["log_rows"] = hub.db.purge_log_older_than(now - LOG_RETENTION_H * 3600, now - AUDIT_RETENTION_H * 3600)
+    out["pings"] = hub.db.purge_pings(now - 3600)       # friend pings are gone after an hour at the latest
+    if files or out["log_rows"]:
+        hub.db.audit("system", "retention_purge", f"event_files={len(files)} log_rows={out['log_rows']}")
+    return out
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     hub = getattr(app.state, "hub", None) or Hub(CONFIG)
     app.state.hub = hub
     hub.bind_loop(asyncio.get_running_loop())
-    hub.purge_expired()
+    housekeeping(hub)
     if os.environ.get("HS_DEMO") == "1":
         # HS_DEMO_WATCHLIST / HS_DEMO_VIDEO swap in other demo data (e.g. the ChokePoint set), paths relative to the repo.
         demo = ROOT / os.environ.get("HS_DEMO_WATCHLIST", "data/demo/watchlist")
@@ -74,8 +96,7 @@ async def lifespan(app: FastAPI):
     async def janitor():
         while True:
             await asyncio.sleep(3600)
-            hub.purge_expired()
-            hub.db.purge_pings(time.time() - 3600)          # friend pings are gone after an hour at the latest
+            await run_in_threadpool(housekeeping, hub)
 
     phone = None
     if os.environ.get("HS_PHONE_ALERTS") == "1":      # opt-in: staff phone pushes (policy in configs/analytics.yaml)
@@ -126,6 +147,26 @@ def persons(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
              "photos": len(p.embeddings), "attrs": p.attrs} for p in hub.watchlist.people()]
 
 
+async def read_images(files: list[UploadFile]) -> list:
+    """Up to 10 uploaded photos, each at most MAX_UPLOAD bytes, decoded (in a worker thread) to images."""
+    raws = []
+    for f in files[:10]:
+        raw = await f.read(MAX_UPLOAD + 1)
+        if len(raw) > MAX_UPLOAD:
+            raise HTTPException(413, "photo too large (max 10 MB)")
+        raws.append((f.filename, raw))
+
+    def decode():
+        imgs = []
+        for name, raw in raws:
+            img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+            if img is None:
+                raise HTTPException(422, f"{name}: not a readable image")
+            imgs.append((name, img))
+        return imgs
+    return await run_in_threadpool(decode)
+
+
 @app.post("/api/persons", status_code=201)
 async def add_person(name: str = Form(...), category: Category = Form(...), case_id: str = Form(""),
                      height_cm: str = Form(""), hair: str = Form(""), eyes: str = Form(""),
@@ -135,21 +176,16 @@ async def add_person(name: str = Form(...), category: Category = Form(...), case
         attrs = clean_attrs(height_cm, hair, eyes)
     except ValueError as e:
         raise HTTPException(422, str(e))
-    imgs = []
-    for f in files[:10]:
-        raw = await f.read()
-        if len(raw) > MAX_UPLOAD:
-            raise HTTPException(413, "photo too large (max 10 MB)")
-        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-        if img is None:
-            raise HTTPException(422, f"{f.filename}: not a readable image")
-        imgs.append(img)
-    try:
+    imgs = [img for _, img in await read_images(files)]
+
+    def work():   # face analysis waits for the shared model: run it off the event loop so streams and pages keep going
         with hub.engine_lock:
-            p = enrol(hub.engine, hub.watchlist, name.strip(), category, imgs, case_id.strip(), attrs=attrs)
+            return enrol(hub.engine, hub.watchlist, name.strip(), category, imgs, case_id.strip(), attrs=attrs)
+    try:
+        p = await run_in_threadpool(work)
     except EnrolError as e:
         raise HTTPException(422, str(e))
-    hub.db.save_person(p)
+    await run_in_threadpool(hub.db.save_person, p)
     hub.db.audit(actor, "enrol", f"{p.id} {p.name} {p.category.value} photos={len(imgs)}")
     return {"id": p.id, "name": p.name, "category": p.category.value, "photos": len(imgs), "attrs": p.attrs}
 
@@ -392,14 +428,14 @@ def _do_event_action(hub: Hub, eid: str, action: str, actor: str, body: ActionIn
 def density(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
     """Latest crowd reading per zone. Readings older than a minute are dropped (the camera stopped)."""
     now = time.time()
-    return [v for v in hub.density.values() if now - v.get("wall_ts", 0) < 60]
+    return [v for v in list(hub.density.values()) if now - v.get("wall_ts", 0) < 60]
 
 
 @app.get("/api/attention")
 def attention(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
     """Cameras on heightened watch because a crowded zone there is amber or red (their security watchers look more often)."""
     now = time.time()
-    return [v for v in hub.attention.values() if now - v.get("wall_ts", 0) < 30]
+    return [v for v in list(hub.attention.values()) if now - v.get("wall_ts", 0) < 30]
 
 
 @app.get("/api/venues")
@@ -407,7 +443,7 @@ def venues(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
     """Staff view: for toilets, bars and food, which place is quiet and which is full. A suggestion for stewards, not for guests."""
     from app.analytics.crowd import venue_summary
     now = time.time()
-    fresh = [v for v in hub.density.values() if now - v.get("wall_ts", 0) < 60]
+    fresh = [v for v in list(hub.density.values()) if now - v.get("wall_ts", 0) < 60]
     return venue_summary(fresh, ANALYTICS["crowd"])
 
 
@@ -420,7 +456,7 @@ def venues_page():
 def camera_health(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
     now, limit = time.time(), ANALYTICS["alerts"]["camera_offline_s"]
     out = []
-    for c in hub.cameras.values():
+    for c in list(hub.cameras.values()):
         age = None if not c.last_frame_ts else round(now - c.last_frame_ts, 1)
         out.append({"id": c.cam_id, "status": c.status, "fps": round(c.fps, 1), "last_frame_age_s": age,
                     "reconnects": c.reconnects, "latency_ms": round(c.latency_ms),
@@ -538,7 +574,6 @@ from app.analytics import reports as rep_mod
 
 _LIMITER = rep_mod.ReportLimiter(ANALYTICS["reports"]["per_person_max"], ANALYTICS["reports"]["per_person_window_s"],
                                  ANALYTICS["reports"]["global_max"])
-_REPORT_N = {"n": 0}
 
 
 class ReportIn(BaseModel):
@@ -581,8 +616,7 @@ def send_report(body: ReportIn, request: Request, hub: Hub = Depends(get_hub)):
         n = rep_mod.count_in(e["note"]) + 1
         hub.db.update_event(e["id"], note=rep_mod.merged_note(n, e["note"]))
         return {"ok": True, "merged": True, "reports": n}
-    _REPORT_N["n"] += 1
-    row = ev_mod.ingest(hub.db, ANALYTICS, rep_mod.build_event(c, body.category, body.zone, note, now, _REPORT_N["n"]))
+    row = ev_mod.ingest(hub.db, ANALYTICS, rep_mod.build_event(c, body.category, body.zone, note, now, hub.next_report_seq()))
     hub.db.audit("guest", "report", f"{etype} {body.zone}")
     return {"ok": True, "merged": row is None, "reports": 1}
 
@@ -693,9 +727,10 @@ def person_thumb(pid: str, hub: Hub = Depends(get_hub), actor: str = Depends(aut
 def stats(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
     counts = hub.db.alert_counts()
     people = hub.watchlist.people()
+    cams = list(hub.cameras.values())
     return {
-        "cameras_total": len(hub.cameras),
-        "cameras_online": sum(1 for c in hub.cameras.values() if c.status == "running"),
+        "cameras_total": len(cams),
+        "cameras_online": sum(1 for c in cams if c.status == "running"),
         "watchlist": len(people),
         "missing": sum(1 for p in people if p.category is Category.MISSING),
         "suspect": sum(1 for p in people if p.category is Category.SUSPECT),
@@ -750,7 +785,7 @@ def valid_source(src: str) -> bool:
 @app.get("/api/cameras")
 def cameras(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
     return [{"id": c.cam_id, "source": c.source, "status": c.status, "fps": round(c.fps, 1), "vision": c.vision}
-            for c in hub.cameras.values()]
+            for c in list(hub.cameras.values())]
 
 
 class VisionIn(BaseModel):
@@ -797,7 +832,7 @@ async def stream(cid: str, hub: Hub = Depends(get_hub), actor: str = Depends(aut
 
     async def gen():
         last = -1
-        while cid in hub.cameras:
+        while hub.cameras.get(cid) is cam:   # stop when the camera is removed (or replaced under the same id)
             seq, jpg = cam.latest()
             if seq != last and jpg:
                 last = seq
@@ -815,12 +850,25 @@ async def ws(sock: WebSocket):
     hub: Hub = sock.app.state.hub
     await sock.accept()
     q = hub.subscribe()
-    try:
+
+    async def reader():   # notices a closed browser tab at once (not only when the next alert fails to send)
+        try:
+            while True:
+                await sock.receive_text()
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+
+    async def writer():
         while True:
             await sock.send_json(await q.get())
-    except WebSocketDisconnect:
-        pass
+
+    tasks = [asyncio.create_task(reader()), asyncio.create_task(writer())]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         hub.unsubscribe(q)
 
 
@@ -864,28 +912,29 @@ async def start_search(video: str = Form(...), threshold: float = Form(0.45),
     path = video_path(video)
     if not 0.3 <= threshold <= 0.9:
         raise HTTPException(422, "threshold must be between 0.3 and 0.9")
-    embs = []
-    for f in files[:10]:
-        raw = await f.read()
-        if len(raw) > MAX_UPLOAD:
-            raise HTTPException(413, "photo too large (max 10 MB)")
-        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-        if img is None:
-            raise HTTPException(422, f"{f.filename}: not a readable image")
-        try:
-            with hub.engine_lock:
-                embs.append(embedding_from_image(hub.engine, img))
-        except EnrolError as e:
-            raise HTTPException(422, f"{f.filename}: {e}")
-    job = hub.search.start(embs, str(path), threshold)
+    imgs = await read_images(files)
+
+    def work():   # off the event loop: the face model may be busy with the live cameras
+        embs = []
+        for name, img in imgs:
+            try:
+                with hub.engine_lock:
+                    embs.append(embedding_from_image(hub.engine, img))
+            except EnrolError as e:
+                raise HTTPException(422, f"{name}: {e}")
+        return hub.search.start(embs, str(path), threshold, owner=actor)
+    try:
+        job = await run_in_threadpool(work)
+    except SearchBusy as e:
+        raise HTTPException(429, str(e))
     job.video = path.name
-    hub.db.audit(actor, "footage_search", f"job={job.id} video={path.name} photos={len(embs)} thr={threshold}")
+    hub.db.audit(actor, "footage_search", f"job={job.id} video={path.name} photos={len(imgs)} thr={threshold}")
     return {"job": job.id}
 
 
 @app.get("/api/search/{job_id}")
 def search_status(job_id: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
-    job = hub.search.jobs.get(job_id)
+    job = hub.search.get(job_id)
     if not job:
         raise HTTPException(404, "no such search")
     return job.public()
