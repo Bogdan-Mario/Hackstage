@@ -40,6 +40,11 @@ API: `POST /api/search` (multipart `video`, `threshold`, `files[]`) then poll `G
 - `scripts/run_offline.py data/video/synthetic_gate.mp4 3 [--annotate]` – run + score against ground truth.
 - `.venv\Scripts\python.exe -m pytest tests -q` – tests (87).
 
+## CI (GitHub Actions)
+`.github/workflows/ci.yml`: **lint** (shell, YAML, compose) and **test** (pytest, Python 3.11) on every push; **image** (builds the
+Docker image and starts it with `scripts/start.sh docker`) and **smoke-python** (`scripts/start.sh python --bg`) on pull requests,
+on `main` and by hand. Tests that need the locally built `data/demo` folder skip in CI. The image is never pushed to a registry (CC BY-NC data).
+
 ## Dashboard tabs
 **Live monitor** (cameras + alerts to check, with side-by-side photo comparison and Undo) · **Cases** (last seen per person) ·
 **Find a person** (footage search) · **Watchlist** (ID cards with height, hair, eyes) · **Friend groups** (phone alerts to friends of a confirmed missing person) · **Safety events** (falls, from body pose only) · **Activity log** (audit trail). The "How it works" button re-opens the guide.

@@ -7,11 +7,13 @@ import app.api as api
 from app.config import Config
 from app.service import Hub
 
-REF = next(Path("data/demo/watchlist/missing").glob("*/0.jpg"))
+REF = next(Path("data/demo/watchlist/missing").glob("*/0.jpg"), None)  # demo photos, built locally
 
 
 @pytest.fixture(scope="module")
 def engine():
+    if REF is None:
+        pytest.skip('needs data/demo (built from LFW, see README "Run"); not in the repo, so CI skips it')
     from app.engine import FaceEngine
     return FaceEngine()
 
