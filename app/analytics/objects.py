@@ -13,9 +13,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-import app.cuda_setup  # noqa: F401  (registers the pip-installed CUDA DLLs; must precede onnxruntime)
+from app import accel   # picks the device (CUDA, Intel NPU/GPU, CPU); see app/accel.py
 
-DEVICE = os.environ.get("HS_DEVICE", "cuda")     # "cuda" falls back to the CPU by itself; HS_DEVICE=cpu forces the CPU
 MODEL_PATH = Path(os.environ.get("HS_OBJECT_MODEL", Path(__file__).resolve().parents[2] / "models" / "yolox_s_coco.onnx"))
 PERSON = 0
 BAG_CLASSES = {24: "backpack", 26: "handbag", 28: "suitcase"}   # COCO ids
@@ -46,12 +45,12 @@ def _grids() -> tuple[np.ndarray, np.ndarray]:
 class ObjectBackend:
     def __init__(self, model_path: str | Path | None = None, device: str | None = None,
                  score_thr: float = 0.3, nms_thr: float = 0.45):
-        import onnxruntime as ort
         p = Path(model_path or MODEL_PATH)
         if not p.exists():
             raise FileNotFoundError(f"{p} not found; download yolox_s.onnx from the YOLOX 0.1.1rc0 release (docs/SETUP.md)")
-        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if (device or DEVICE) == "cuda" else ["CPUExecutionProvider"]
-        self._sess = ort.InferenceSession(str(p), providers=providers)
+        if device:   # explicit request (scripts/run_bags.py --device): same meaning as HS_DEVICE_OBJECTS
+            os.environ["HS_DEVICE_OBJECTS"] = device
+        self._sess = accel.make_session(p, "objects")
         self._in = self._sess.get_inputs()[0].name
         self._grid, self._stride = _grids()
         self.score_thr, self.nms_thr = score_thr, nms_thr
