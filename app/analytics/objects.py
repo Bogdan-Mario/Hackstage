@@ -29,8 +29,7 @@ class Det:
 
     @property
     def label(self) -> str:
-        from app.analytics.threat import THREAT_CLASSES
-        return "person" if self.cls == PERSON else (BAG_CLASSES.get(self.cls) or THREAT_CLASSES.get(self.cls) or str(self.cls))
+        return "person" if self.cls == PERSON else BAG_CLASSES.get(self.cls, str(self.cls))
 
 
 def _grids() -> tuple[np.ndarray, np.ndarray]:

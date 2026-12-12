@@ -186,8 +186,6 @@ class Hub:
         self.fall_workers: dict = {}
         self.density_workers: dict = {}
         self.bag_workers: dict = {}     # opt-in unattended-bag watchers (HS_BAGS=1)
-        self.guard_workers: dict = {}   # opt-in evidence recording + fight / dangerous-object watchers (HS_EVIDENCE=1)
-        self.evidence_dir = Path(os.environ.get("HS_EVIDENCE_DIR", "data/evidence"))
         self._objects = None
         self.density: dict = {}   # (camera, zone) -> latest reading
         self.attention: dict = {}  # camera -> heightened-watch state while a zone there is amber/red
@@ -289,28 +287,6 @@ class Hub:
             bw = SceneWorker(w, self, self._objects, watchers)
             self.bag_workers[cam_id] = bw
             bw.start()
-        guard_cams = [c for c in os.environ.get("HS_EVIDENCE_CAMS", "").split(",") if c]    # empty = every camera
-        if os.environ.get("HS_EVIDENCE") == "1" and (not guard_cams or cam_id in guard_cams):
-            from app.analytics.config import load_config as _lc
-            from app.analytics.objects import ObjectBackend
-            from app.analytics.pose import PoseBackend
-            from app.analytics.threat import ViolenceWatch, WeaponWatch
-            from app.analytics.worker import GuardWorker
-            from app.evidence import EvidenceRecorder
-            cfg = _lc()
-            ecfg = cfg["evidence"]
-            fights = os.environ.get("HS_VIOLENCE", "1") == "1"
-            blades = os.environ.get("HS_WEAPON", "1") == "1"
-            self._pose = self._pose or (PoseBackend() if fights else None)
-            self._objects = self._objects or (ObjectBackend() if blades else None)
-            rec = EvidenceRecorder(
-                cam_id, self.evidence_dir, ecfg["before_s"], ecfg["after_s"], ecfg["max_width"], burn_in=ecfg["burn_in"],
-                key=os.environ.get("HS_EVIDENCE_KEY") or None,
-                on_saved=lambda m: self.db.audit("system", "evidence_saved", f"{m['evidence_id']} sha256={m['sha256']}"))
-            gw = GuardWorker(w, self, rec, self._pose, self._objects,
-                             ViolenceWatch(cfg, cam_id) if fights else None, WeaponWatch(cfg, cam_id) if blades else None)
-            self.guard_workers[cam_id] = gw
-            gw.start()
         return w
 
     def remove_camera(self, cam_id: str) -> bool:
@@ -318,9 +294,6 @@ class Hub:
         fw = self.fall_workers.pop(cam_id, None)
         if fw:
             fw.stop_event.set()
-        gw = self.guard_workers.pop(cam_id, None)
-        if gw:
-            gw.stop_event.set()
         bw = self.bag_workers.pop(cam_id, None)
         if bw:
             bw.stop_event.set()

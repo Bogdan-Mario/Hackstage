@@ -26,9 +26,6 @@ _REQUIRED = {
     "panic": ("analysis_fps", "work_width", "pixel_motion_px", "fast_s", "slow_s", "ratio", "speed_floor", "min_moving_share",
               "min_calm_share", "confirm_s", "calm_ratio", "recover_s", "cut_diff"),
     "tailgate": ("analysis_fps", "window_s", "pass_window_s", "cooldown_s", "min_score", "lost_s"),
-    "evidence": ("fps", "analysis_every", "before_s", "after_s", "max_width", "burn_in"),
-    "violence": ("analysis_fps", "near_ratio", "strike_speed", "toward_cos", "speed_window_s", "min_keypoint_conf", "window_s", "min_hits", "cooldown_s", "vigor_near_ratio", "energy_speed", "energy_window_s", "energy_hits"),
-    "weapon": ("analysis_fps", "min_score", "confirm_s", "lost_s", "cooldown_s", "need_person"),
     "alerts": ("duplicate_suppress_s", "camera_offline_s", "retention_hours", "clip_before_s", "clip_after_s"),
 }
 

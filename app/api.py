@@ -5,7 +5,6 @@ import asyncio
 import base64
 import json
 import os
-import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -18,7 +17,6 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import evidence as evidence_mod
 from app.analytics import events as ev_mod
 from app.analytics.config import load_config as load_analytics_config
 from app.attributes import clean_attrs
@@ -310,11 +308,7 @@ def me(request: Request):
 
 @app.get("/api/events")
 def list_events(status: str = "open", limit: int = 200, hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
-    by_event: dict[str, list[str]] = {}
-    for m in evidence_mod.list_manifests(hub.evidence_dir):
-        for e in m.get("event_ids", []):
-            by_event.setdefault(e, []).append(m["evidence_id"])
-    return [{**ev_mod.decorate(r), "evidence": by_event.get(r["id"], [])} for r in hub.db.list_events(None if status == "all" else status, min(limit, 500))]
+    return [ev_mod.decorate(r) for r in hub.db.list_events(None if status == "all" else status, min(limit, 500))]
 
 
 @app.get("/api/events/{eid}")
@@ -343,45 +337,6 @@ def event_clip(eid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need(
     return FileResponse(row["clip"], media_type="video/mp4")
 
 
-@app.get("/api/evidence")
-def list_evidence(event: str | None = None, hub: Hub = Depends(get_hub), actor: str = Depends(need("evidence"))):
-    """Saved evidence clips (newest first). `event` limits it to the clips recorded for one event."""
-    rows = evidence_mod.list_manifests(hub.evidence_dir)
-    return [m for m in rows if event in m.get("event_ids", [])] if event else rows
-
-
-def _evidence_manifest(hub: Hub, evid: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,80}", evid):
-        raise HTTPException(404, "no such evidence")
-    p = hub.evidence_dir / f"{evid}.json"
-    if not p.is_file():
-        raise HTTPException(404, "no such evidence")
-    return p
-
-
-@app.get("/api/evidence/{evid}/manifest.json")
-def evidence_manifest(evid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("evidence"))):
-    return FileResponse(_evidence_manifest(hub, evid), media_type="application/json")
-
-
-@app.get("/api/evidence/{evid}/clip.mp4")
-def evidence_clip(evid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("evidence"))):
-    m = json.loads(_evidence_manifest(hub, evid).read_text(encoding="utf-8"))
-    video = hub.evidence_dir / m["file"]
-    if not video.is_file():
-        raise HTTPException(404, "the video file is missing")
-    hub.db.audit(actor, "view_evidence", evid)
-    return FileResponse(video, media_type="video/mp4", filename=m["file"])
-
-
-@app.post("/api/evidence/{evid}/verify")
-def evidence_verify(evid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("evidence"))):
-    """Recompute the SHA-256 (and the signature, if a key is set) and say whether the clip is unchanged."""
-    res = evidence_mod.verify(_evidence_manifest(hub, evid), os.environ.get("HS_EVIDENCE_KEY") or None)
-    hub.db.audit(actor, "verify_evidence", f"{evid} -> {'ok' if res['ok'] else 'FAILED'}")
-    return res
-
-
 @app.post("/api/events/simulate", status_code=201)
 def simulate_event(body: SimulateIn, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
     """Demo helper: injects a clearly labelled simulated event so the operator workflow can be shown without a pose model."""
@@ -396,9 +351,6 @@ def simulate_event(body: SimulateIn, hub: Hub = Depends(get_hub), actor: str = D
         "bbox": [400, 280, 140, 64]})
     row = hub.db.update_event(row["id"], note="simulated for demo")
     hub.db.audit(actor, "event_simulated", row["id"])
-    gw = hub.guard_workers.get(body.camera_id)       # a simulated alert on a recorded camera also saves a real clip
-    if gw and body.type in ("violence_suspected", "dangerous_object"):
-        gw.recorder.trigger(row["id"], ev_mod.META[body.type][0])
     return row
 
 

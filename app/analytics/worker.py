@@ -19,7 +19,6 @@ from app.analytics.config import load_config, zone_rule
 from app.analytics.crowd import CrowdMonitor
 from app.analytics.fall import FallDetector
 from app.analytics.objects import BAG_CLASSES, PERSON, ObjectBackend
-from app.analytics.threat import THREAT_CLASSES
 from app.analytics.pose import IouTracker, PoseBackend
 from app.analytics.zones import build_counters
 
@@ -199,74 +198,3 @@ class SceneWorker(threading.Thread):
             cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
             ev["snapshot"] = str(path)
         ev_mod.ingest(self.hub.db, self.cfg, ev)
-
-
-class GuardWorker(threading.Thread):
-    """Records every frame of one camera into a rolling buffer and runs the violence and dangerous-object watchers.
-
-    When a watcher raises an event, the operator queue gets the alert and the recorder saves a clip of the moments
-    before and after it as evidence (see app/evidence.py). Boxes and body pose only: no faces, no identities.
-    """
-
-    def __init__(self, camera, hub, recorder, pose=None, objects=None, violence=None, weapon=None):
-        super().__init__(daemon=True, name=f"guard-{camera.cam_id}")
-        self._latest = None
-        self.camera, self.hub, self.recorder = camera, hub, recorder
-        self.pose, self.objects, self.violence, self.weapon = pose, objects, violence, weapon
-        self.cfg = load_config()
-        self.tracker = IouTracker()
-        self.t0 = time.time()
-        self.stop_event = threading.Event()
-
-    def run(self) -> None:
-        """Recording runs here at a steady rate; detection runs on its own thread so a slow model never drops frames."""
-        e = self.cfg["evidence"]
-        threading.Thread(target=self._analysis_loop, daemon=True, name=f"guard-ai-{self.camera.cam_id}").start()
-        last_seq = -1
-        while not self.stop_event.wait(1.0 / e["fps"]):
-            frame, seq = self.camera.raw_frame()
-            if frame is None or seq == last_seq:
-                continue
-            last_seq = seq
-            self.recorder.push(frame)
-            self._latest = (frame, seq)
-        self.recorder.flush()
-
-    def _analysis_loop(self) -> None:
-        done = -1
-        while not self.stop_event.wait(0.05):
-            latest = self._latest
-            if latest is None or latest[1] == done:
-                continue
-            frame, done = latest
-            try:
-                self._analyse(time.time() - self.t0, frame)
-            except Exception as exc:          # a detector hiccup must never stop the recording
-                print(f"guard {self.camera.cam_id}: {exc}", flush=True)
-
-    def _analyse(self, t: float, frame) -> None:
-        if self.violence:
-            obs = self.pose.detect(frame, t, self.tracker)
-            for ev in self.violence.update(t, obs):
-                self._store(ev, frame, obs)
-        if self.weapon:
-            dets = self.objects.detect(frame, {PERSON, *THREAT_CLASSES})
-            people = [d for d in dets if d.cls == PERSON]
-            for ev in self.weapon.update(t, dets, people):
-                self._store(ev, frame, people)
-
-    def _store(self, ev: dict, frame, people) -> None:
-        now = time.time()
-        ev = {**ev, "ts_start": now - ev.get("duration_s", 0.0), "ts_alert": now}
-        d = Path(self.hub.config.snapshot_dir)
-        d.mkdir(parents=True, exist_ok=True)
-        path = d / f"{ev['event_id']}.jpg"
-        img = blur_people(frame, people)
-        x, y, w, h = ev["bbox"]
-        cv2.rectangle(img, (x, y), (x + w, y + h), (0, 0, 255), 2)
-        cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        ev["snapshot"] = str(path)
-        row = ev_mod.ingest(self.hub.db, self.cfg, ev)
-        if row:
-            eid = self.recorder.trigger(row["id"], ev_mod.META.get(ev["type"], (ev["type"],))[0], now)
-            self.hub.db.audit("system", "evidence_started", f"{eid} for {row['id']} on {self.camera.cam_id}")
