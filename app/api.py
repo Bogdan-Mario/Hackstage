@@ -64,6 +64,11 @@ async def lifespan(app: FastAPI):
         video3 = os.environ.get("HS_DEMO_VIDEO3", "")      # a crowd clip, for the density demo
         if video3 and (ROOT / video3).exists() and "door-crowd" not in hub.cameras:
             hub.add_camera("door-crowd", str(ROOT / video3))
+        # HS_DEMO_EXTRA="id=path,id=path": more demo cameras (bag, tamper and panic clips for the security watchers)
+        for pair in [x for x in os.environ.get("HS_DEMO_EXTRA", "").split(",") if "=" in x]:
+            cid, rel = (v.strip() for v in pair.split("=", 1))
+            if cid and (ROOT / rel).exists() and cid not in hub.cameras:
+                hub.add_camera(cid, str(ROOT / rel))
 
     async def janitor():
         while True:
