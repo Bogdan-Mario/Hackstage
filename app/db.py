@@ -5,6 +5,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +45,10 @@ CREATE TABLE IF NOT EXISTS phone_alerts(
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL,
   action TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS alerts_person_ts ON alerts(person_id, ts);
+CREATE INDEX IF NOT EXISTS events_status_ts ON events(status, ts_alert);
+CREATE INDEX IF NOT EXISTS events_ts ON events(ts_alert);
+CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
 """
 
 
@@ -54,7 +59,13 @@ class Database:
         self._c = sqlite3.connect(path, check_same_thread=False)
         self._c.row_factory = sqlite3.Row
         self._lock = threading.Lock()
+        self.on_event = None   # optional callback(row) for each newly stored safety event (the hub pushes it to /ws)
         with self._lock:
+            # WAL: readers do not wait for a writer, and a commit is one append instead of a full journal rewrite.
+            # Many camera, watcher and request threads write here, so this keeps every one of them short.
+            self._c.execute("PRAGMA journal_mode=WAL")
+            self._c.execute("PRAGMA synchronous=NORMAL")
+            self._c.execute("PRAGMA busy_timeout=5000")
             self._c.executescript(SCHEMA)
             cols = [r["name"] for r in self._c.execute("PRAGMA table_info(persons)")]
             if "thumb" not in cols:  # migrate databases created before thumbnails existed
@@ -74,6 +85,21 @@ class Database:
             cur = self._c.execute(sql, args)
             self._c.commit()
             return cur.fetchall()
+
+    @contextmanager
+    def tx(self):
+        """Several statements as one unit: all of them are stored, or (on any error) none. Yields an execute function."""
+        with self._lock:
+            try:
+                yield lambda sql, args=(): self._c.execute(sql, args).fetchall()
+                self._c.commit()
+            except BaseException:
+                self._c.rollback()
+                raise
+
+    def close(self) -> None:
+        with self._lock:
+            self._c.close()
 
     # persons
     def save_person(self, p: Person) -> None:
@@ -112,12 +138,26 @@ class Database:
         return bool(self._q("SELECT 1 FROM alerts WHERE person_id=? AND camera=? AND status='pending' LIMIT 1",
                             (person_id, camera)))
 
+    _ALERT_INSERT = ("INSERT INTO alerts(id,ts,camera,person_id,name,category,case_id,score,confidence,snapshot,attr_check)"
+                     " VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+
+    @staticmethod
+    def _alert_args(a: dict) -> tuple:
+        return (a["id"], a["ts"], a["camera"], a["person_id"], a["name"], a["category"], a["case_id"], a["score"],
+                a["confidence"], a["snapshot"], json.dumps(a["attr_check"]) if a.get("attr_check") else None)
+
     def save_alert(self, a: dict) -> None:
-        self._q("INSERT INTO alerts(id,ts,camera,person_id,name,category,case_id,score,confidence,snapshot,attr_check)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (a["id"], a["ts"], a["camera"], a["person_id"], a["name"], a["category"],
-                 a["case_id"], a["score"], a["confidence"], a["snapshot"],
-                 json.dumps(a["attr_check"]) if a.get("attr_check") else None))
+        self._q(self._ALERT_INSERT, self._alert_args(a))
+
+    def add_alert_unless_pending(self, a: dict) -> bool:
+        """Store the alert unless the same person already has a pending card on the same camera (one check-and-insert,
+        so two face threads cannot both pass the check). True when it was stored."""
+        with self.tx() as x:
+            if x("SELECT 1 FROM alerts WHERE person_id=? AND camera=? AND status='pending' LIMIT 1",
+                 (a["person_id"], a["camera"])):
+                return False
+            x(self._ALERT_INSERT, self._alert_args(a))
+            return True
 
     @staticmethod
     def _alert_row(r) -> dict:
@@ -140,33 +180,38 @@ class Database:
 
     def purge_alerts_older_than(self, cutoff_ts: float) -> list[str]:
         """Retention: delete old alerts, return their snapshot paths so files can be removed."""
-        rows = self._q("SELECT snapshot FROM alerts WHERE ts < ?", (cutoff_ts,))
-        self._q("DELETE FROM alerts WHERE ts < ?", (cutoff_ts,))
+        with self.tx() as x:
+            rows = x("SELECT snapshot FROM alerts WHERE ts < ?", (cutoff_ts,))
+            x("DELETE FROM alerts WHERE ts < ?", (cutoff_ts,))
         return [r["snapshot"] for r in rows if r["snapshot"]]
 
     # friend groups: registered attendees who agreed to be told if one of them is found
     def create_group(self, gid: str, name: str, members: list[dict]) -> None:
         """members: dicts with id, name, token, optional person_id (watchlist link) and photo (jpeg bytes)."""
-        self._q("INSERT INTO groups(id,name,created) VALUES(?,?,?)", (gid, name, time.time()))
-        for m in members:
-            self._q("INSERT INTO group_members(id,group_id,name,person_id,token,photo) VALUES(?,?,?,?,?,?)",
-                    (m["id"], gid, m["name"], m.get("person_id"), m["token"], m.get("photo")))
+        with self.tx() as x:
+            x("INSERT INTO groups(id,name,created) VALUES(?,?,?)", (gid, name, time.time()))
+            for m in members:
+                x("INSERT INTO group_members(id,group_id,name,person_id,token,photo) VALUES(?,?,?,?,?,?)",
+                  (m["id"], gid, m["name"], m.get("person_id"), m["token"], m.get("photo")))
 
     def delete_group(self, gid: str) -> bool:
-        n = self._q("SELECT COUNT(*) n FROM groups WHERE id=?", (gid,))[0]["n"]
-        self._q("DELETE FROM group_members WHERE group_id=?", (gid,))
-        self._q("DELETE FROM groups WHERE id=?", (gid,))
+        with self.tx() as x:
+            n = x("SELECT COUNT(*) n FROM groups WHERE id=?", (gid,))[0]["n"]
+            x("DELETE FROM group_members WHERE group_id=?", (gid,))
+            x("DELETE FROM groups WHERE id=?", (gid,))
         return bool(n)
 
     def list_groups(self) -> list[dict]:
-        out = []
+        groups: dict[str, dict] = {}
         for g in self._q("SELECT * FROM groups ORDER BY created, name"):
-            members = [{"id": r["id"], "name": r["name"], "person_id": r["person_id"], "token": r["token"],
-                        "has_photo": bool(r["has_photo"]), "subscribed": bool(r["push_sub"])}
-                       for r in self._q("SELECT id,name,person_id,token,push_sub,(photo IS NOT NULL) has_photo"
-                                        " FROM group_members WHERE group_id=? ORDER BY rowid", (g["id"],))]
-            out.append({"id": g["id"], "name": g["name"], "members": members})
-        return out
+            groups[g["id"]] = {"id": g["id"], "name": g["name"], "members": []}
+        for r in self._q("SELECT id,group_id,name,person_id,token,push_sub,(photo IS NOT NULL) has_photo"
+                         " FROM group_members ORDER BY rowid"):
+            if r["group_id"] in groups:
+                groups[r["group_id"]]["members"].append(
+                    {"id": r["id"], "name": r["name"], "person_id": r["person_id"], "token": r["token"],
+                     "has_photo": bool(r["has_photo"]), "subscribed": bool(r["push_sub"])})
+        return list(groups.values())
 
     def member_photo(self, mid: str) -> bytes | None:
         rows = self._q("SELECT photo FROM group_members WHERE id=?", (mid,))
@@ -223,6 +268,8 @@ class Database:
                 (e["id"], e["type"], e["camera_id"], e.get("zone"), e.get("zone_type"), e["ts_start"], e["ts_alert"],
                  e.get("duration_s"), e.get("confidence"), e.get("track_id"), json.dumps(e.get("bbox")),
                  e.get("status", "new"), e.get("snapshot"), e.get("clip")))
+        if self.on_event:
+            self.on_event(e)
 
     def get_event(self, eid: str) -> dict | None:
         rows = self._q("SELECT * FROM events WHERE id=?", (eid,))
@@ -254,11 +301,35 @@ class Database:
             self._q(f"UPDATE events SET {','.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), eid))
         return self.get_event(eid)
 
+    def transition_event(self, eid: str, from_states, **fields) -> dict | None:
+        """Change an event only if it is still in one of `from_states` (one UPDATE, so when a console and a staff phone
+        act at the same moment exactly one of them wins). Returns the new row, or None when the event had moved on."""
+        allowed = {"status", "reason", "note", "handled_by", "handled_ts", "snapshot", "clip"}
+        sets = {k: v for k, v in fields.items() if k in allowed}
+        states = tuple(from_states)
+        with self.tx():
+            changed = self._c.execute(
+                f"UPDATE events SET {','.join(k + '=?' for k in sets)} WHERE id=? AND status IN ({','.join('?' * len(states))})",
+                (*sets.values(), eid, *states)).rowcount
+        return self.get_event(eid) if changed else None
+
     def purge_events_older_than(self, cutoff_ts: float) -> list[str]:
         """Retention: delete old events and return the snapshot and clip paths so the files can be removed."""
-        rows = self._q("SELECT snapshot, clip FROM events WHERE ts_alert < ?", (cutoff_ts,))
-        self._q("DELETE FROM events WHERE ts_alert < ?", (cutoff_ts,))
+        with self.tx() as x:
+            rows = x("SELECT snapshot, clip FROM events WHERE ts_alert < ?", (cutoff_ts,))
+            x("DELETE FROM events WHERE ts_alert < ?", (cutoff_ts,))
         return [p for r in rows for p in (r["snapshot"], r["clip"]) if p]
+
+    def purge_log_older_than(self, cutoff_ts: float, audit_cutoff_ts: float) -> int:
+        """Retention for the logs: notifications and phone pushes after `cutoff_ts`, the audit log after `audit_cutoff_ts`
+        (kept longer: the shift handover report and any later review read it). Returns how many rows went."""
+        with self.tx() as x:
+            n = 0
+            for sql, ts in (("DELETE FROM notifications WHERE ts < ?", cutoff_ts),
+                            ("DELETE FROM phone_alerts WHERE ts < ?", cutoff_ts),
+                            ("DELETE FROM audit WHERE ts < ?", audit_cutoff_ts)):
+                n += self._c.execute(sql, (ts,)).rowcount
+        return n
 
     # audit
     # friend ping: members of a group asking each other where they are (consent-based, area names only)

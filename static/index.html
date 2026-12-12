@@ -1287,7 +1287,11 @@ let ws, wsTries = 0;
 function connectWS() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?token=${enc(ls('hs_token'))}`);
   ws.onopen = () => { wsTries = 0; $('#conn-dot').className = 'dot ok'; $('#conn-txt').textContent = 'live updates on'; };
-  ws.onmessage = (m) => { try { onNewAlert(JSON.parse(m.data)); } catch {} };
+  ws.onmessage = (m) => {
+    let msg; try { msg = JSON.parse(m.data); } catch { return; }
+    if (msg.kind === 'event') { if (view === 'safety') loadSafety(); return; }   // a new safety event: refresh now, not at the next poll
+    try { onNewAlert(msg); } catch {}
+  };
   ws.onclose = () => { $('#conn-dot').className = 'dot bad'; $('#conn-txt').textContent = 'reconnecting…'; setTimeout(connectWS, Math.min(10000, 1000 * ++wsTries)); };
 }
 setInterval(() => $$('.when[data-ts]').forEach((n) => { n.textContent = `${ago(+n.dataset.ts)}, ${n.textContent.split(', ').slice(1).join(', ')}`; }), 30000);

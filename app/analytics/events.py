@@ -112,8 +112,13 @@ def act(db, event_id: str, action: str, actor: str, reason: str | None = None, n
         raise EventError(409, f"cannot {action} an event that is {ev['status']}")
     if action == "false_alarm" and reason not in FALSE_ALARM_REASONS:
         raise EventError(422, f"a false alarm needs a reason: {', '.join(FALSE_ALARM_REASONS)}")
-    row = db.update_event(event_id, status=ACTIONS[action], reason=reason if action == "false_alarm" else ev["reason"],
-                          note=(note or ev["note"]), handled_by=actor, handled_ts=time.time())
+    # only from the state we checked: if someone else acted in between, this one loses instead of acting twice
+    row = db.transition_event(event_id, (ev["status"],), status=ACTIONS[action],
+                              reason=reason if action == "false_alarm" else ev["reason"],
+                              note=(note or ev["note"]), handled_by=actor, handled_ts=time.time())
+    if row is None:
+        now = db.get_event(event_id)
+        raise EventError(409, f"someone else already changed this event (it is {now['status'] if now else 'gone'})")
     db.audit(actor, f"event_{action}", f"{event_id} {ev['type']} {ev['camera_id']}" + (f" reason={reason}" if reason else ""))
     return row
 
