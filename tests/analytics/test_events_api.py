@@ -35,13 +35,14 @@ def test_ingest_stores_and_suppresses_duplicates_for_the_same_track(db):
     assert ev_mod.ingest(db, CFG, raw("a")) is None                                  # same id
     assert ev_mod.ingest(db, CFG, raw("b", t=1030.0)) is None                        # same track inside 60 s
     assert ev_mod.ingest(db, CFG, raw("c", t=1100.0)) is not None                    # later: a new event
-    assert ev_mod.ingest(db, CFG, raw("d", track=8, t=1001.0)) is not None           # other track
+    assert ev_mod.ingest(db, CFG, raw("e", track=9, t=1002.0)) is None               # new track id, same spot
+    assert ev_mod.ingest(db, CFG, {**raw("d", track=8, t=1001.0), "bbox": [500, 500, 40, 40]}) is not None  # elsewhere
     assert len(db.list_events()) == 3
 
 
 def test_cleared_closes_an_unhandled_event_but_only_annotates_a_handled_one(db):
     ev_mod.ingest(db, CFG, raw("a"))
-    ev_mod.ingest(db, CFG, raw("b", track=8))
+    ev_mod.ingest(db, CFG, {**raw("b", track=8), "bbox": [500, 500, 40, 40]})
     ev_mod.act(db, "b", "acknowledge", "op1")
     for eid in ("a", "b"):
         ev_mod.ingest(db, CFG, {**raw(eid), "event_id": f"{eid}-cleared", "type": "cleared", "clears": eid, "reason": "got up"})

@@ -224,6 +224,10 @@ class Database:
                        " ORDER BY ts_alert DESC LIMIT 1", (camera_id, track_id, etype, since_ts))
         return self._event_row(rows[0]) if rows else None
 
+    def recent_events(self, camera_id: str, etype: str, since_ts: float) -> list[dict]:
+        rows = self._q("SELECT * FROM events WHERE camera_id=? AND type=? AND ts_alert>=?", (camera_id, etype, since_ts))
+        return [self._event_row(r) for r in rows]
+
     def update_event(self, eid: str, **fields) -> dict | None:
         allowed = {"status", "reason", "note", "handled_by", "handled_ts", "snapshot", "clip"}
         sets = {k: v for k, v in fields.items() if k in allowed}

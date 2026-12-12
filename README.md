@@ -17,7 +17,7 @@ set HS_DEMO=1
 Use a port other than 8000 (it is taken on this machine). Optional: `set HS_TOKEN=secret` to require a token.
 
 ## Add a real camera
-Dashboard has no camera form yet; use the API:
+The dashboard has an **Add a camera** form, or use the API:
 `curl -X POST localhost:8765/api/cameras -H "content-type: application/json" -d "{\"id\":\"webcam\",\"source\":\"0\"}"`
 (source = webcam index, video file path, or `rtsp://` URL).
 
@@ -30,11 +30,11 @@ API: `POST /api/search` (multipart `video`, `threshold`, `files[]`) then poll `G
 ## Evaluate
 - `scripts/eval_threshold.py data/lfw/people 100` – true/false match rates per threshold (LFW).
 - `scripts/run_offline.py data/video/synthetic_gate.mp4 3 [--annotate]` – run + score against ground truth.
-- `.venv\Scripts\python.exe -m pytest tests -q` – tests (24).
+- `.venv\Scripts\python.exe -m pytest tests -q` – tests (87).
 
 ## Dashboard tabs
 **Live monitor** (cameras + alerts to check, with side-by-side photo comparison and Undo) · **Cases** (last seen per person) ·
-**Find a person** (footage search) · **Watchlist** (add/remove people) · **Activity log** (audit trail). The "How it works" button re-opens the guide.
+**Find a person** (footage search) · **Watchlist** (ID cards with height, hair, eyes) · **Friend groups** (phone alerts to friends of a confirmed missing person) · **Safety events** (falls, from body pose only) · **Activity log** (audit trail). The "How it works" button re-opens the guide.
 
 ## Layout
 `app/engine.py` detect+embed (InsightFace) · `matcher.py` watchlist · `pipeline.py` track+debounce+alert ·
@@ -47,3 +47,18 @@ Driver supports CUDA 12.5, so use `onnxruntime-gpu==1.22.0` with the `nvidia-*-c
 Demo uses synthetic composited faces; accuracy on real crowd footage will be lower. Real festival crowd
 video rarely has usable faces: deploy at entrances/gates. Possible demographic bias. Legal (GDPR/AI Act)
 review is required before any real deployment.
+
+## Two parts, kept separate
+1. **Face recognition** (above): missing persons and persons of interest, ID cards, friend groups with phone alerts.
+2. **Safety analytics** (`app/analytics/`, from the festival design PDF): falls and people lying still from body pose,
+   crowd density per zone, an operator queue (acknowledge / dispatch / false alarm / resolve), roles and camera health.
+   **No faces, no names**: `tests/analytics/test_no_faces.py` fails if a face library is imported there.
+   Start it with `HS_FALLS=1 HS_FALL_CAMS=room-1 HS_FALL_ZONE=demo` (see `docs/SETUP.md`). Thresholds: `configs/analytics.yaml`.
+
+## Another PC
+`docs/SETUP.md`: Docker, Kubernetes or plain Python. Data is downloaded by `scripts/fetch_demo_data.py` (never committed).
+Decisions and licences: `docs/DECISIONS.md`, `docs/LICENCES.md`.
+
+## Honest status (proof of concept)
+Face matching: 10/10 targets, 0 false alerts on the ChokePoint walking clip. Fall detection: about 5 of 16 GMDCSA-24 falls
+caught, no false alarms on the sleeping clip. Density logic is unit-tested but not yet run on real video.

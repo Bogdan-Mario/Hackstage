@@ -29,6 +29,18 @@ class EventError(Exception):
         self.status, self.message = status, message
 
 
+def _overlap(a, b) -> float:
+    """IoU of two [x, y, w, h] boxes (0 when either is missing)."""
+    if not a or not b:
+        return 0.0
+    iw = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    ih = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    inter = iw * ih
+    return inter / (a[2] * a[3] + b[2] * b[3] - inter)
+
+
 def ingest(db, cfg: dict, ev: dict) -> dict | None:
     """Store a detector event. Returns the stored/updated row, or None when it was a duplicate."""
     if ev["type"] == "cleared":
@@ -43,8 +55,9 @@ def ingest(db, cfg: dict, ev: dict) -> dict | None:
     if db.get_event(ev["event_id"]):
         return None
     since = ev["ts_alert"] - cfg["alerts"]["duplicate_suppress_s"]
-    if db.recent_event(ev["camera_id"], ev["track_id"], ev["type"], since):
-        return None
+    if any(r["track_id"] == ev["track_id"] or _overlap(r["bbox"], ev.get("bbox")) >= 0.3
+           for r in db.recent_events(ev["camera_id"], ev["type"], since)):
+        return None          # same person, or the same spot (a track id can change when someone is briefly hidden)
     row = {"id": ev["event_id"], "type": ev["type"], "camera_id": ev["camera_id"], "zone": ev.get("zone"),
            "zone_type": ev.get("zone_type"), "ts_start": ev["ts_start"], "ts_alert": ev["ts_alert"],
            "duration_s": ev.get("duration_s"), "confidence": ev.get("confidence"), "track_id": ev["track_id"],
