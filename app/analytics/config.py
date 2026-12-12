@@ -14,6 +14,13 @@ _REQUIRED = {
              "lost_track_s", "bystander_radius", "bystander_min", "dedupe_s"),
     "density": ("update_s", "smooth_s", "confirm_readings", "amber_per_m2", "red_per_m2", "hysteresis_per_m2",
                 "trend_window_s"),
+    "bags": ("unattended_s", "min_score", "still_ratio", "attended_radius_heights", "attend_grace_s", "near_gap_s", "return_s", "lost_s",
+             "analysis_fps"),
+    "intrusion": ("dwell_s", "leave_s", "min_score", "lost_s", "analysis_fps"),
+    "tamper": ("analysis_fps", "confirm_s", "recover_s", "candidate_gap_s", "baseline_alpha", "ref_refresh_s", "covered_lap_ratio",
+               "covered_std_ratio", "covered_dark_ratio", "defocused_rel_ratio", "moved_shift_ratio", "moved_angle_deg"),
+    "panic": ("analysis_fps", "work_width", "pixel_motion_px", "fast_s", "slow_s", "ratio", "speed_floor", "min_moving_share",
+              "min_calm_share", "confirm_s", "calm_ratio", "recover_s", "cut_diff"),
     "alerts": ("duplicate_suppress_s", "camera_offline_s", "retention_hours", "clip_before_s", "clip_after_s"),
 }
 

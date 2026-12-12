@@ -279,7 +279,7 @@ def me(request: Request):
 
 @app.get("/api/events")
 def list_events(status: str = "open", limit: int = 200, hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
-    return hub.db.list_events(None if status == "all" else status, min(limit, 500))
+    return [ev_mod.decorate(r) for r in hub.db.list_events(None if status == "all" else status, min(limit, 500))]
 
 
 @app.get("/api/events/{eid}")
@@ -287,7 +287,7 @@ def get_event(eid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("
     row = hub.db.get_event(eid)
     if not row:
         raise HTTPException(404, "no such event")
-    return {**row, "spec": ev_mod.to_spec(row)}
+    return {**ev_mod.decorate(row), "spec": ev_mod.to_spec(row)}
 
 
 @app.get("/api/events/{eid}/snapshot.jpg")
@@ -311,7 +311,7 @@ def event_clip(eid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need(
 @app.post("/api/events/simulate", status_code=201)
 def simulate_event(body: SimulateIn, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
     """Demo helper: injects a clearly labelled simulated event so the operator workflow can be shown without a pose model."""
-    if body.zone_type not in ANALYTICS["zone_types"] or body.type not in ("person_down_still", "possible_fall"):
+    if body.zone_type not in ANALYTICS["zone_types"] or body.type not in ev_mod.META:
         raise HTTPException(422, "unknown zone type or event type")
     now = time.time()
     rule = ANALYTICS["zone_types"][body.zone_type]

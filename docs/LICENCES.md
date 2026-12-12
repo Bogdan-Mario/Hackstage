@@ -13,3 +13,8 @@
 | ShanghaiTech, UCF-QNRF, JHU-Crowd++, NWPU-Crowd | planned density data | check each before use | not downloaded |
 | Ultralytics YOLO | not used | AGPL-3.0 | ask first |
 | Le2i fall dataset | not used | non-commercial | ask first |
+| YOLOX-s and YOLOX-m, COCO-trained (models/yolox_*_coco.onnx, not in repo) | people and bags for the bag and intrusion watchers | Apache-2.0 (Megvii YOLOX, official 0.1.1rc0 release) | download from the YOLOX GitHub release |
+| PETS 2006 (first ~43 s of camera 1 of S2, local only) | negative test: busy station, no bag left in that part | free for academic research, copyright ISCAPS consortium (stated on the PETS page) | rebuilt from a truncated Internet Archive copy; not redistributed |
+| ABODA, 11 clips (local only) | bag-watcher tests | no licence file in the GitHub repo | local testing only, never committed or redistributed; ask the authors before any wider use |
+| UMN crowd-activity video (local only) | sudden-dispersal test (11 escape events) | licence not confirmed (UMN page not reachable) | local testing only, not redistributed |
+| Tamper demo clip (data/video/tamper_demo.mp4) | camera-tamper test with known truth | derived from ChokePoint (CC BY-NC 4.0) | tampering simulated by scripts/make_tamper_demo.py |
