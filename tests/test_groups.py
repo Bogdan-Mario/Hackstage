@@ -1,4 +1,3 @@
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,15 +6,12 @@ import app.api as api
 from app.config import Config
 from app.service import Hub
 
-REF = next(Path("data/demo/watchlist/missing").glob("*/0.jpg"), None)  # demo photos, built locally
+from tests.conftest import FACE_PHOTO as REF
 
 
 @pytest.fixture(scope="module")
-def engine():
-    if REF is None:
-        pytest.skip('needs data/demo (built from LFW, see README "Run"); not in the repo, so CI skips it')
-    from app.engine import FaceEngine
-    return FaceEngine()
+def engine(face_engine):
+    return face_engine
 
 
 @pytest.fixture()

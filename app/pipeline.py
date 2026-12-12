@@ -16,7 +16,7 @@ import numpy as np
 from app.attributes import check_against_card
 from app.config import CONFIG, Config
 from app.engine import Face
-from app.matcher import Category, Confidence, Match, Watchlist
+from app.matcher import Confidence, Match, Watchlist
 
 
 @dataclass

@@ -77,6 +77,10 @@ Measured on a Core Ultra 7 155U laptop, full demo (4 cameras, faces on 2), nobod
 | camera fps (gate / door-crowd) | 23 / 18 | 30 / 30 | **30 / 30** |
 | face check per frame (gate / door-crowd) | 2.2 s / 6.8 s | 0.4 s / 1.8 s | **24 ms / 46 ms** |
 
+Memory: ~775 MB resident with the NPU + iGPU (was ~1 GB): the face models are stored as fixed-shape copies in
+`~/.cache/hackstage/face-models` (the dynamic batch made the NPU keep a second, lazily compiled copy of the embedder; only
+the 2 of 5 models used are loaded), and `MALLOC_ARENA_MAX=2` stops glibc from keeping a memory pool per thread.
+
 Why it got smoother: face matching runs on its own thread per camera (the video never waits for it), browser JPEGs are only
 encoded while a tile is open (15 fps, `HS_STREAM_FPS`), and model / OpenCV thread pools are capped (`HS_ORT_THREADS`, `HS_CV_THREADS`)
 instead of each grabbing every core. On the NPU, face embeddings match the CPU to cosine 0.9998 (alert threshold 0.50).

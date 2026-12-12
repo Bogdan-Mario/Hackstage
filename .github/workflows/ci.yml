@@ -1,23 +1,27 @@
 # CI for Hackstage.
 #
-#   lint          shell scripts, YAML configs, k8s manifests and the compose file parse
-#   test          pytest on Python 3.11 (no demo data or models needed: face-engine tests that need the
-#                 locally built data/demo folder skip themselves)
-#   image         builds the Docker image, starts it with scripts/start.sh docker, checks the cameras run
+#   lint          shell scripts (bash -n, shellcheck), Python (ruff: syntax errors, undefined names, unused imports),
+#                 YAML configs / k8s manifests / workflows, the compose file
+#   test          pytest on Python 3.11 with coverage. Face tests use the committed ChokePoint photos and gate clip
+#                 (sparse checkout: ~30 MB instead of the ~470 MB data/ folder) and a cached face model.
+#   image         builds the CPU and the Intel (OpenVINO) images; starts the CPU one with scripts/start.sh docker and
+#                 checks the cameras run. The runners have no Intel GPU, so the Intel image is built and import-checked only.
 #   smoke-python  starts the bare-metal path with scripts/start.sh python --bg and checks it answers
 #
-# lint and test run on every push and pull request. image and smoke-python are heavier (full ~470 MB checkout,
-# ~300 MB model download, ~1.5 GB image), so they run on pull requests, on main and by hand (Actions tab > Run workflow).
+# lint and test run on every push and pull request. image and smoke-python are heavier, so they run on pull requests,
+# on main and by hand (Actions tab > Run workflow). Changes to Markdown files only do not start CI.
 #
-# The image is NOT pushed to any registry: it contains ChokePoint footage (CC BY-NC 4.0, real faces), see the Dockerfile.
+# The images are NOT pushed to any registry: they contain ChokePoint footage (CC BY-NC 4.0, real faces), see the Dockerfile.
 
 name: CI
 
 on:
   push:
     branches: ["**"]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 concurrency:
@@ -36,27 +40,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
+            app
             scripts
+            tests
             configs
             k8s
             .github
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install --quiet pyyaml ruff
       - name: Shell scripts (syntax + shellcheck errors)
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
-          shellcheck --version | head -2
           shellcheck -S error scripts/*.sh
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Python (syntax errors, undefined names, unused imports)
+        run: ruff check --select E9,F63,F7,F82,F401 --target-version py311 --output-format github app scripts tests
       - name: YAML files parse
         run: |
-          pip install --quiet pyyaml
           python - <<'EOF'
           import glob, sys, yaml
-          files = glob.glob("configs/*.yaml") + glob.glob("k8s/*.yaml") + glob.glob(".github/workflows/*.yml") + ["docker-compose.yml"]
+          files = glob.glob("configs/*.yaml") + glob.glob("k8s/*.yaml") + glob.glob(".github/**/*.yml", recursive=True) + ["docker-compose.yml"]
           bad = 0
           for f in files:
               try:
@@ -67,38 +74,66 @@ jobs:
           sys.exit(bad)
           EOF
       - name: Compose file is valid
-        run: docker compose config --quiet && docker compose --profile setup config --services
+        run: docker compose --profile intel --profile setup config --quiet && docker compose --profile intel --profile setup config --services
 
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          # tests need no demo data or models: skip the ~470 MB data/ folder
+          # the code plus the ~30 MB of committed data the face tests use (not the ~470 MB data/ folder)
+          filter: blob:none
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            app
-            configs
-            scripts
-            static
-            tests
-      - uses: actions/setup-python@v5
+            /*
+            !/data/
+            /data/chokepoint/watchlist/
+            /data/video/chokepoint_P1E_S1_C1.mp4
+            /data/video/chokepoint_P1E_S1_C1.truth.json
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: requirements.txt
+      - name: Cache the face model
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.insightface/models/buffalo_l
+            ~/.cache/hackstage/face-models
+          key: face-buffalo_l-v1
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest-cov
       - name: Run tests
-        run: python -m pytest tests -q -rs --junitxml=pytest-report.xml
+        run: python -m pytest tests -q -rs --junitxml=pytest-report.xml --cov=app --cov-report=term --cov-report=xml
+      - name: Test summary
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          if Path("pytest-report.xml").exists():
+              s = ET.parse("pytest-report.xml").getroot().find("testsuite")
+              n, f, e, sk = (int(s.get(k)) for k in ("tests", "failures", "errors", "skipped"))
+              print(f"### Tests\n{n - f - e - sk} passed, {f} failed, {e} errors, {sk} skipped in {float(s.get('time')):.0f} s\n")
+              for c in s.iter("testcase"):
+                  sk = c.find("skipped")
+                  if sk is not None:
+                      print(f"- skipped `{c.get('name')}`: {sk.get('message')}")
+          if Path("coverage.xml").exists():
+              print(f"\n### Coverage of app/\n{float(ET.parse('coverage.xml').getroot().get('line-rate')) * 100:.0f}% of lines")
+          EOF
       - name: Upload test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pytest-report
-          path: pytest-report.xml
+          path: |
+            pytest-report.xml
+            coverage.xml
           retention-days: 14
 
   image:
@@ -106,23 +141,35 @@ jobs:
     if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        accel: [cpu, intel]
     steps:
-      - uses: actions/checkout@v4   # full tree: the image includes the demo data
-      - uses: docker/setup-buildx-action@v3
-      - name: Build image (hackstage:demo)
-        uses: docker/build-push-action@v6
+      - uses: actions/checkout@v7   # full tree: the image includes the demo data
+      - uses: docker/setup-buildx-action@v4
+      - name: Build image (ACCEL=${{ matrix.accel }})
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
           push: false
-          tags: hackstage:demo
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          build-args: ACCEL=${{ matrix.accel }}
+          tags: ${{ matrix.accel == 'cpu' && 'hackstage:demo' || 'hackstage:intel' }}
+          cache-from: type=gha,scope=${{ matrix.accel }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.accel }}
       - name: Image size
-        run: docker image ls hackstage:demo
+        run: docker image ls hackstage --format '{{.Repository}}:{{.Tag}} {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Intel image has the OpenVINO provider
+        if: matrix.accel == 'intel'
+        run: |
+          docker run --rm --entrypoint python hackstage:intel -c "
+          import onnxruntime as o; p = o.get_available_providers(); print(p); assert 'OpenVINOExecutionProvider' in p"
       - name: Start with scripts/start.sh docker
+        if: matrix.accel == 'cpu'
         run: scripts/start.sh docker
       - name: Check the demo cameras run
+        if: matrix.accel == 'cpu'
         run: |
           sleep 10
           scripts/start.sh status
@@ -135,11 +182,13 @@ jobs:
           sys.exit(f"not running: {bad}" if bad else 0)'
           curl -fsS http://127.0.0.1:8765/ -o /dev/null
           test "$(curl -fsS http://127.0.0.1:8765/api/groups | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" -gt 0
+          test "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q app)")" = healthy
+          docker stats --no-stream --format 'memory {{.MemUsage}}' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Container log
-        if: always()
+        if: always() && matrix.accel == 'cpu'
         run: docker compose logs --no-color --tail 200 app || true
       - name: Stop
-        if: always()
+        if: always() && matrix.accel == 'cpu'
         run: scripts/start.sh stop || true
 
   smoke-python:
@@ -148,15 +197,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2   # this action publishes no moving major tag
       - name: Cache face and pose models
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.insightface
             ~/.cache/rtmlib
-          key: models-buffalo_l-rtmpose-s-v1
+            ~/.cache/hackstage/face-models
+          key: models-buffalo_l-rtmpose-s-v2
       - name: Start with scripts/start.sh python --bg
         run: scripts/start.sh python --bg --cpu
       - name: Check it answers
@@ -169,6 +219,7 @@ jobs:
           print(cams)
           bad = [c for c in ["gate-1", "room-1", "door-crowd"] if cams.get(c) != "running"]
           sys.exit(f"not running: {bad}" if bad else 0)'
+          curl -fsS http://127.0.0.1:8765/api/health | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Server log
         if: always()
         run: tail -n 200 data/run/server.log || true

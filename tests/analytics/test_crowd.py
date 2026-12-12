@@ -1,5 +1,4 @@
 """Crowd rules: heightened watch, red-zone and queue alerts, quietest-place tips. Short and synthetic."""
-import pytest
 
 from app.analytics.config import load_config
 from app.analytics.crowd import CrowdMonitor, level, venue_summary

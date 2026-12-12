@@ -62,18 +62,29 @@ Tokens (`HS_TOKEN_VIEWER/OPERATOR/ADMIN`) are never stored in files; with none s
 **Known gaps (be honest with the judges):** bag detection misses small or overhead bags; panic thresholds were tuned on the UMN clips; intrusion and tailgating have only been tried on ChokePoint doorway footage;
 the density floor size is an assumption; the Docker image and compose file have been run with Podman on Linux, but no Kubernetes cluster run yet; there are no stored face-blurred video clips yet, only blurred snapshots.
 
-## A. Docker (CPU, no Python install needed)
+## A. Docker or Podman (no Python install needed)
+Shortest: `scripts/start.sh docker` (builds, starts, waits for health, seeds friend groups; `--intel` for an Intel iGPU, `--reset` for fresh data).
 The demo data is committed in the repo, so the image is built from the committed files (not from your working folder, which may hold old databases):
 ```
 git clone https://github.com/Bogdan-Mario/Hackstage && cd Hackstage
-sh scripts/build_image.sh               # Git Bash on Windows works; ~1.5 GB image, a few minutes
-docker compose up -d                    # open http://localhost:8765 (first start downloads the face model, ~280 MB: give it a few minutes)
-docker compose run --rm seed-groups     # once the app is up: friend groups
+sh scripts/build_image.sh               # Git Bash on Windows works; ~1.1 GB image, a few minutes
+docker compose up -d app                # open http://localhost:8765 (first start downloads the face model, ~280 MB: give it a few minutes)
+docker compose run --rm seed-groups     # once the app is healthy: friend groups
 ```
-Reset to a clean demo: `docker compose down -v`. The image keeps a read-only copy of the data (`/opt/seed/data`); on first start `scripts/docker_seed.py`
+Reset to a clean demo: `docker compose --profile intel down -v`. The image keeps a read-only copy of the data (`/opt/seed/data`); on first start `scripts/docker_seed.py`
 copies it into the data volume and creates the database from `demo_seed.db` (fixing its Windows paths). The bag and panic cameras are skipped in the container
 (the ABODA and UMN clips are not redistributable); fall, face, crowd, intrusion, tailgating and tamper cameras all run. To add them, mount the clips at `data/bags/aboda/` and `data/panic/`.
 **Keep the image local**: ChokePoint is CC BY-NC 4.0 with real faces, so never push it to a public registry.
+
+How the image and compose file are set up:
+- **Two-stage build**: compilers and pip stay in the build stage; the runtime has one OpenCV (headless) instead of three and no pytest
+  (2.2 GB -> 1.1 GB). Code is copied last, so a code change rebuilds only small layers. pip downloads are cached between builds (BuildKit / Buildah).
+- **`ACCEL=intel`** (`docker build --build-arg ACCEL=intel -t hackstage:intel .`, or `scripts/start.sh docker --intel`): OpenVINO build of
+  onnxruntime plus the Intel GPU runtime; the `app-intel` service (profile `intel`) passes `/dev/dri` in. The NPU is not used in a container
+  (its user-space driver is not packaged for Debian).
+- **Compose hardening**: read-only root filesystem (writes go to the volumes and a `/tmp` tmpfs), all capabilities dropped, no privilege escalation,
+  `init`, a 4 GB memory limit (`HS_MEM_LIMIT`), rotated logs, and a health check in the compose file (Podman ignores the image's HEALTHCHECK).
+- `.dockerignore` keeps run databases, LFW data and the ABODA / UMN clips out even when building from a working folder (`docker compose build`).
 
 ## B. Kubernetes (Docker Desktop, minikube, kind, k3s)
 Files: `k8s/hackstage.yaml` (namespace, config, two volumes, deployment, service, network policy), `k8s/seed-groups-job.yaml`, `k8s/ingress.yaml` (optional).

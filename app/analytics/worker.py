@@ -17,7 +17,6 @@ import numpy as np
 from app.analytics import events as ev_mod
 from app.analytics.config import load_config, zone_rule
 from app.analytics.crowd import CrowdMonitor
-from app.analytics.bags import BagWatch
 from app.analytics.fall import FallDetector
 from app.analytics.objects import BAG_CLASSES, PERSON, ObjectBackend
 from app.analytics.pose import IouTracker, PoseBackend

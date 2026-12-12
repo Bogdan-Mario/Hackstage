@@ -19,3 +19,14 @@ data/video/*_C3.*
 data/video/*_S5_C2.mp4
 data/video/*_S5_C3.mp4
 data/video/chokepoint_crowd_P2L_*
+# local-only files that must never end up in an image when it is built from a working folder
+# (`docker compose build`) instead of `git archive`: run databases and logs, generated LFW data, and the ABODA / UMN
+# clips, which may not be redistributed
+data/run
+data/*.db
+!data/demo_seed.db
+data/*.db-*
+data/lfw
+data/demo
+data/bags
+data/panic
