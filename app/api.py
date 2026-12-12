@@ -74,6 +74,7 @@ async def lifespan(app: FastAPI):
         while True:
             await asyncio.sleep(3600)
             hub.purge_expired()
+            hub.db.purge_pings(time.time() - 3600)          # friend pings are gone after an hour at the latest
 
     phone = None
     if os.environ.get("HS_PHONE_ALERTS") == "1":      # opt-in: staff phone pushes (policy in configs/analytics.yaml)
@@ -94,7 +95,7 @@ app = FastAPI(title="Hackstage", lifespan=lifespan)
 # Requests that arrive through a tunnel (Cloudflare adds these headers) may only reach a staff phone page and its push
 # endpoints. The console, cameras, watchlist and everything else answer "not found" from outside; local and LAN use is unchanged.
 _TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray", "x-forwarded-for")
-_PUBLIC_PREFIXES = ("/s/", "/api/s/", "/sw.js", "/report", "/api/report")
+_PUBLIC_PREFIXES = ("/s/", "/api/s/", "/sw.js", "/report", "/api/report", "/m/", "/api/m/")
 
 
 @app.middleware("http")
@@ -444,8 +445,81 @@ def phone_feed(token: str, hub: Hub = Depends(get_hub)):
     if not me:
         raise HTTPException(404, "unknown link")
     msgs = [n for n in hub.db.list_notifications(50, me["id"]) if n["channel"] == "inbox"]
+    from app import friendping as fp
+    cfg = ANALYTICS["friend_ping"]
+    since = time.time() - cfg["expire_s"]
     return {"name": me["name"], "group": me["group_name"], "push": bool(me["push_sub"]),
-            "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""), "messages": msgs}
+            "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""), "messages": msgs,
+            "mute_pings": bool(me["mute_pings"]),
+            "friends": [{"id": m["id"], "name": m["name"]} for m in hub.db.group_mates(me["id"])],      # ids and names only, never tokens
+            "incoming": [{"id": p["id"], "from": p["from_name"], "ts": p["ts"], "status": p["status"]} for p in hub.db.pings_to(me["id"], since)],
+            "outgoing": [{"id": p["id"], "to": p["to_name"], "ts": p["ts"], "status": p["status"],
+                          "text": fp.answer_text(p["to_name"], p["answer"]) if p["answer"] else None, "answered_ts": p["answered_ts"]}
+                         for p in hub.db.pings_from(me["id"], since)],
+            "answers": fp.allowed_answers(ANALYTICS["reports"]["zones"])}
+
+
+class PingIn(BaseModel):
+    to: str = Field(max_length=16)
+
+
+class PingAnswerIn(BaseModel):
+    answer: str = Field(max_length=60)
+
+
+class MuteIn(BaseModel):
+    mute: bool
+
+
+@app.post("/api/m/{token}/ping", status_code=201)
+def friend_ping(token: str, body: PingIn, hub: Hub = Depends(get_hub)):
+    """Ask a friend in your group where they are. Their phone buzzes; they choose whether and what to answer."""
+    from app import friendping as fp
+    from app.notify import _webpush
+    me = hub.db.member_by_token(token)
+    if not me:
+        raise HTTPException(404, "unknown link")
+    mate = next((m for m in hub.db.group_mates(me["id"]) if m["id"] == body.to), None)
+    if not mate:
+        raise HTTPException(404, "that person is not in your group")
+    if mate["mute_pings"]:
+        raise HTTPException(409, f"{mate['name']} is not taking pings right now. Try the Info Point.")
+    why = fp.check_limits(hub.db, ANALYTICS["friend_ping"], me["id"], mate["id"])
+    if why:
+        raise HTTPException(429, why)
+    pid = secrets.token_hex(6)
+    hub.db.add_ping(pid, me["group_id"], me["id"], mate["id"])
+    pushed = _webpush(mate["push_sub"], f"{me['name']} is looking for you", "Open this to tell them where you are.",
+                      url=f"/m/{mate['token']}?ping={pid}", tag="ping") if mate["push_sub"] else "no_push"
+    hub.db.audit("friend", "ping", f"{me['id']}->{mate['id']} {pushed}")
+    return {"ok": True, "id": pid, "pushed": pushed}
+
+
+@app.post("/api/m/{token}/ping/{pid}/answer")
+def friend_ping_answer(token: str, pid: str, body: PingAnswerIn, hub: Hub = Depends(get_hub)):
+    """The pinged friend answers with an area name (or on my way / not now). Only they can answer their own ping."""
+    from app import friendping as fp
+    from app.notify import _webpush
+    me = hub.db.member_by_token(token)
+    p = hub.db.get_ping(pid)
+    if not me or not p or p["to_id"] != me["id"] or time.time() - p["ts"] > ANALYTICS["friend_ping"]["expire_s"]:
+        raise HTTPException(404, "that ping is not there any more")
+    if body.answer not in {a["id"] for a in fp.allowed_answers(ANALYTICS["reports"]["zones"])}:
+        raise HTTPException(422, "pick one of the offered answers")
+    hub.db.answer_ping(pid, body.answer)
+    asker = next((m for m in hub.db.group_mates(me["id"]) if m["id"] == p["from_id"]), None)
+    pushed = "no_push"
+    if asker and asker["push_sub"]:
+        pushed = _webpush(asker["push_sub"], "Found your friend", fp.answer_text(me["name"], body.answer), url=f"/m/{asker['token']}", tag="ping-answer")
+    hub.db.audit("friend", "ping_answer", f"{me['id']}->{p['from_id']} {body.answer if body.answer in fp.SPECIAL else 'zone'} {pushed}")
+    return {"ok": True}
+
+
+@app.post("/api/m/{token}/mute-pings")
+def friend_mute_pings(token: str, body: MuteIn, hub: Hub = Depends(get_hub)):
+    if not hub.db.set_mute_pings(token, body.mute):
+        raise HTTPException(404, "unknown link")
+    return {"ok": True, "mute_pings": body.mute}
 
 
 @app.post("/api/m/{token}/subscribe")

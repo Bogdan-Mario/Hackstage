@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS events(
   ts_start REAL NOT NULL, ts_alert REAL NOT NULL, duration_s REAL, confidence REAL, track_id INTEGER, bbox TEXT,
   status TEXT NOT NULL DEFAULT 'new', reason TEXT, note TEXT, snapshot TEXT, clip TEXT,
   handled_by TEXT, handled_ts REAL);
+CREATE TABLE IF NOT EXISTS pings(
+  id TEXT PRIMARY KEY, ts REAL NOT NULL, group_id TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'sent', answer TEXT, answered_ts REAL);
 CREATE TABLE IF NOT EXISTS staff_devices(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT UNIQUE NOT NULL, push_sub TEXT, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS phone_alerts(
@@ -58,6 +61,9 @@ class Database:
                 self._c.execute("ALTER TABLE persons ADD COLUMN thumb BLOB")
             if "attrs" not in cols:  # ID-card attributes (height, hair, eyes) as JSON
                 self._c.execute("ALTER TABLE persons ADD COLUMN attrs TEXT")
+            mcols = [r["name"] for r in self._c.execute("PRAGMA table_info(group_members)")]
+            if "mute_pings" not in mcols:  # a friend can switch pings off
+                self._c.execute("ALTER TABLE group_members ADD COLUMN mute_pings INTEGER NOT NULL DEFAULT 0")
             acols = [r["name"] for r in self._c.execute("PRAGMA table_info(alerts)")]
             if "attr_check" not in acols:  # result of comparing the sighting with the ID card, as JSON
                 self._c.execute("ALTER TABLE alerts ADD COLUMN attr_check TEXT")
@@ -159,7 +165,7 @@ class Database:
         return rows[0]["photo"] if rows and rows[0]["photo"] else None
 
     def member_by_token(self, token: str) -> dict | None:
-        rows = self._q("SELECT m.id, m.name, m.group_id, g.name group_name, m.push_sub FROM group_members m"
+        rows = self._q("SELECT m.id, m.name, m.group_id, g.name group_name, m.push_sub, m.token, m.mute_pings FROM group_members m"
                        " JOIN groups g ON g.id = m.group_id WHERE m.token=?", (token,))
         return dict(rows[0]) if rows else None
 
@@ -247,6 +253,48 @@ class Database:
         return [p for r in rows for p in (r["snapshot"], r["clip"]) if p]
 
     # audit
+    # friend ping: members of a group asking each other where they are (consent-based, area names only)
+    def group_mates(self, member_id: str) -> list[dict]:
+        rows = self._q("SELECT id,name,token,push_sub,mute_pings FROM group_members WHERE id!=? AND group_id="
+                       "(SELECT group_id FROM group_members WHERE id=?) ORDER BY name", (member_id, member_id))
+        return [dict(r) for r in rows]
+
+    def set_mute_pings(self, token: str, mute: bool) -> bool:
+        if not self.member_by_token(token):
+            return False
+        self._q("UPDATE group_members SET mute_pings=? WHERE token=?", (1 if mute else 0, token))
+        return True
+
+    def add_ping(self, pid: str, group_id: str, from_id: str, to_id: str) -> None:
+        self._q("INSERT INTO pings(id,ts,group_id,from_id,to_id) VALUES(?,?,?,?,?)", (pid, time.time(), group_id, from_id, to_id))
+
+    def get_ping(self, pid: str) -> dict | None:
+        rows = self._q("SELECT * FROM pings WHERE id=?", (pid,))
+        return dict(rows[0]) if rows else None
+
+    def answer_ping(self, pid: str, answer: str) -> None:
+        self._q("UPDATE pings SET status='answered', answer=?, answered_ts=? WHERE id=?", (answer, time.time(), pid))
+
+    def pings_to(self, member_id: str, since: float) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT p.*, m.name from_name FROM pings p JOIN group_members m ON m.id=p.from_id"
+                                         " WHERE p.to_id=? AND p.ts>=? ORDER BY p.ts DESC", (member_id, since))]
+
+    def pings_from(self, member_id: str, since: float) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT p.*, m.name to_name FROM pings p JOIN group_members m ON m.id=p.to_id"
+                                         " WHERE p.from_id=? AND p.ts>=? ORDER BY p.ts DESC", (member_id, since))]
+
+    def pings_count_from(self, member_id: str, since: float) -> int:
+        return self._q("SELECT COUNT(*) n FROM pings WHERE from_id=? AND ts>=?", (member_id, since))[0]["n"]
+
+    def last_ping(self, from_id: str, to_id: str) -> float | None:
+        rows = self._q("SELECT MAX(ts) t FROM pings WHERE from_id=? AND to_id=?", (from_id, to_id))
+        return rows[0]["t"] if rows and rows[0]["t"] else None
+
+    def purge_pings(self, before: float) -> int:
+        n = self._q("SELECT COUNT(*) n FROM pings WHERE ts<?", (before,))[0]["n"]
+        self._q("DELETE FROM pings WHERE ts<?", (before,))
+        return n
+
     # staff phones (one private link per device; the link token is the credential)
     def add_staff_device(self, did: str, name: str, token: str) -> None:
         self._q("INSERT INTO staff_devices(id,name,token,created) VALUES(?,?,?,?)", (did, name, token, time.time()))

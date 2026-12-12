@@ -89,6 +89,14 @@ reports:
     suspicious: {label: "Suspicious bag or behaviour", type: report_suspicious}
   zones: [Main stage, Beach bar, Food court, Toilets north, Gate A, Camping, Info Point, Other / not sure]
 
+# Friend ping (app/friendping.py): one friend asks another in the same group where they are. The friend decides whether to answer
+# and only ever shares an area NAME (never GPS, never a track). Requests expire; nothing is stored after expire_s.
+friend_ping:
+  pair_cooldown_s: 120          # the same person may ping the same friend at most this often
+  person_max: 5                 # pings one person may send ...
+  person_window_s: 600          # ... in this window (anti-harassment)
+  expire_s: 1800                # a ping and its answer disappear after this long
+
 # Unattended bags: a bag that has not moved and has nobody near it for unattended_s raises a question for a human.
 bags:
   unattended_s: 30               # PETS/i-LIDS style rule: still and alone for 30 s (use a shorter value only for short demo clips)

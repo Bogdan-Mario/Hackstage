@@ -14,6 +14,7 @@ _REQUIRED = {
              "lost_track_s", "bystander_radius", "bystander_min", "dedupe_s"),
     "density": ("update_s", "smooth_s", "confirm_readings", "amber_per_m2", "red_per_m2", "hysteresis_per_m2",
                 "trend_window_s"),
+    "friend_ping": ("pair_cooldown_s", "person_max", "person_window_s", "expire_s"),
     "reports": ("per_person_max", "per_person_window_s", "global_max", "merge_window_s", "note_max", "categories", "zones"),
     "phone_alerts": ("console_first_s", "cooldown_s", "cap_count", "cap_window_s", "max_age_s", "tiers"),
     "crowd": ("watch_hold_s", "watch_boost", "dense_confirm_s", "recover_s", "queue_alert_s", "queue_types"),
