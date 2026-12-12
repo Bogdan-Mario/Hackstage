@@ -17,6 +17,7 @@ from app.analytics import events as ev_mod
 from app.analytics.config import load_config, zone_rule
 from app.analytics.fall import FallDetector
 from app.analytics.pose import IouTracker, PoseBackend
+from app.analytics.zones import build_counters
 
 HEAD_KP = (0, 1, 2, 3, 4)
 
@@ -73,3 +74,43 @@ class FallWorker(threading.Thread):
             cv2.imwrite(str(path), blur_heads(frame, obs), [cv2.IMWRITE_JPEG_QUALITY, 80])
             ev["snapshot"] = str(path)
         ev_mod.ingest(self.hub.db, self.cfg, ev)
+
+
+def foot_point(o) -> tuple[float, float]:
+    """Where a person stands: the mean of the visible ankles, else the bottom centre of the body box."""
+    a = o.kp[[15, 16]]
+    a = a[a[:, 2] > 0.3][:, :2]
+    if len(a):
+        return float(a[:, 0].mean()), float(a[:, 1].mean())
+    return o.bbox[0] + o.bbox[2] / 2, o.bbox[1] + o.bbox[3]
+
+
+class DensityWorker(threading.Thread):
+    """Counts people standing inside each configured zone of one camera and keeps the latest reading per zone."""
+
+    def __init__(self, camera, hub, backend: PoseBackend):
+        super().__init__(daemon=True, name=f"density-{camera.cam_id}")
+        self.camera, self.hub, self.backend = camera, hub, backend
+        self.cfg = load_config()
+        self.tracker = IouTracker()
+        self.counters = None
+        self.stop_event = threading.Event()
+
+    def run(self) -> None:
+        t0, last_seq = time.time(), -1
+        while not self.stop_event.wait(self.cfg["density"]["update_s"]):
+            frame, seq = self.camera.raw_frame()
+            if frame is None or seq == last_seq:
+                continue
+            last_seq = seq
+            if self.counters is None:
+                h, w = frame.shape[:2]
+                self.counters = build_counters(self.camera.cam_id, w, h, self.cfg["density"])
+            t = time.time() - t0
+            feet = [foot_point(o) for o in self.backend.detect(frame, t, self.tracker)]
+            for zc in self.counters:
+                r = zc.update(t, feet)
+                if r:
+                    self.hub.density[(self.camera.cam_id, zc.name)] = {
+                        **r, "camera": self.camera.cam_id, "assumed": zc.assumed, "people_seen": len(feet),
+                        "wall_ts": time.time()}

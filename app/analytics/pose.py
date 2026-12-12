@@ -5,6 +5,8 @@ dropped after `lost_track_s`; nothing is matched across cameras.
 """
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 from app.analytics.fall import Obs
@@ -52,9 +54,11 @@ class PoseBackend:
         from rtmlib import Body
         self._body = Body(mode=mode, backend="onnxruntime", device=device)
         self.min_person_score = min_person_score
+        self._lock = threading.Lock()   # the fall and density watchers share one model
 
     def detect(self, frame, t: float, tracker: IouTracker) -> list[Obs]:
-        kps, scores = self._body(frame)
+        with self._lock:
+            kps, scores = self._body(frame)
         boxes, kept = [], []
         for k, s in zip(kps, scores):
             ok = s > 0.2

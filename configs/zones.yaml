@@ -1,0 +1,13 @@
+# Zones per camera for crowd density. Points are fractions of the frame (x, y in 0..1) so they survive resolution changes.
+# calibration: four or more image points and the same points on the ground in metres. `assumed: true` marks a demo
+# guess that nobody measured on site: the dashboard says so. A real site needs measured ground points (design doc).
+cameras:
+  door-crowd:
+    zones:
+      - name: doorway
+        type: walkway
+        polygon: [[0.05, 0.40], [0.95, 0.40], [0.95, 1.0], [0.05, 1.0]]
+        calibration:
+          assumed: true
+          image_pts: [[0.05, 0.40], [0.95, 0.40], [0.95, 1.0], [0.05, 1.0]]
+          ground_m:  [[0.0, 0.0],   [2.5, 0.0],   [2.5, 2.0],  [0.0, 2.0]]

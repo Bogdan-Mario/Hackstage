@@ -84,7 +84,7 @@ class CameraWorker(threading.Thread):
                     break
                 continue
             self.last_frame_ts = time.time()
-            self._raw = (frame.copy() if self.cam_id in self.hub.fall_workers else None, self._raw[1] + 1)
+            self._raw = (frame.copy() if self.cam_id in self.hub.fall_workers or self.cam_id in self.hub.density_workers else None, self._raw[1] + 1)
             if i % self.stride == 0:
                 t_a = time.time()
                 with self.hub.engine_lock:
@@ -121,6 +121,8 @@ class Hub:
         self.cameras: dict[str, CameraWorker] = {}
         self.falls_on = os.environ.get("HS_FALLS") == "1"   # opt-in fall watcher (needs the pose model)
         self.fall_workers: dict = {}
+        self.density_workers: dict = {}
+        self.density: dict = {}   # (camera, zone) -> latest reading
         self._pose = None
         self.faces_checked = 0  # counter only: faces are compared in memory and then discarded
         self.started = time.time()
@@ -173,6 +175,15 @@ class Hub:
             fw = FallWorker(w, self, os.environ.get("HS_FALL_ZONE", "walkway"), self._pose)
             self.fall_workers[cam_id] = fw
             fw.start()
+        if os.environ.get("HS_DENSITY") == "1":      # opt-in: needs the pose model; only cameras that have zones
+            from app.analytics.zones import load_zones
+            if cam_id in load_zones():
+                from app.analytics.pose import PoseBackend
+                from app.analytics.worker import DensityWorker
+                self._pose = self._pose or PoseBackend()
+                dw = DensityWorker(w, self, self._pose)
+                self.density_workers[cam_id] = dw
+                dw.start()
         return w
 
     def remove_camera(self, cam_id: str) -> bool:
@@ -180,6 +191,10 @@ class Hub:
         fw = self.fall_workers.pop(cam_id, None)
         if fw:
             fw.stop_event.set()
+        dw = self.density_workers.pop(cam_id, None)
+        if dw:
+            dw.stop_event.set()
+            self.density = {k: v for k, v in self.density.items() if k[0] != cam_id}
         if w:
             w.stop_event.set()
         return w is not None

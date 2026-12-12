@@ -53,7 +53,7 @@ review is required before any real deployment.
 2. **Safety analytics** (`app/analytics/`, from the festival design PDF): falls and people lying still from body pose,
    crowd density per zone, an operator queue (acknowledge / dispatch / false alarm / resolve), roles and camera health.
    **No faces, no names**: `tests/analytics/test_no_faces.py` fails if a face library is imported there.
-   Start it with `HS_FALLS=1 HS_FALL_CAMS=room-1 HS_FALL_ZONE=demo` (see `docs/SETUP.md`). Thresholds: `configs/analytics.yaml`.
+   Start it with `HS_FALLS=1 HS_FALL_CAMS=room-1 HS_FALL_ZONE=demo` (add `HS_DENSITY=1` for crowd counts per zone from `configs/zones.yaml`) (see `docs/SETUP.md`). Thresholds: `configs/analytics.yaml`.
 
 ## Another PC
 `docs/SETUP.md`: Docker, Kubernetes or plain Python. Data is downloaded by `scripts/fetch_demo_data.py` (never committed).
@@ -61,4 +61,4 @@ Decisions and licences: `docs/DECISIONS.md`, `docs/LICENCES.md`.
 
 ## Honest status (proof of concept)
 Face matching: 10/10 targets, 0 false alerts on the ChokePoint walking clip. Fall detection: 11 of 16 GMDCSA-24 falls
-caught (demo timers), no false alarms on the 2 sleeping clips. Density logic is unit-tested but not yet run on real video.
+caught (demo timers), no false alarms on the 2 sleeping clips. Crowd density runs live on the crowded ChokePoint clip (counts people in a zone; the floor size in the demo zone is assumed, not measured; no accuracy figures yet).

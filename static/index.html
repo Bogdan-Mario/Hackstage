@@ -139,6 +139,10 @@
   .evt h4 { margin:0 0 4px; font-size:15px; }
   .hcam { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #2a3340; font-size:13px; }
   .hcam.off b { color:var(--bad); }
+  .dz { border:1px solid #2a3340; border-left-width:6px; border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .dz.green { border-left-color:var(--ok); } .dz.amber { border-left-color:var(--warn); } .dz.red { border-left-color:var(--bad); }
+  .dz.uncalibrated { border-left-color:#6b7686; }
+  .dz .big { font-size:26px; font-weight:700; }
   /* ---------- friend groups ---------- */
   a.btn { text-decoration:none; color:var(--text); display:inline-block; }
   .mrow { display:grid; grid-template-columns:1fr 1fr auto; gap:6px; align-items:center; }
@@ -329,8 +333,11 @@
     <div class="two">
       <div class="stack"><h3>Open events</h3><div id="events" class="stack"></div>
         <button class="btn small" id="simevt" type="button" hidden>Add a simulated event (demo)</button></div>
-      <div class="card stack"><h3>Camera health</h3><div id="health"></div>
-        <p class="mute" id="roleline"></p></div>
+      <div class="stack">
+        <div class="card stack"><h3>Crowd density</h3><div id="density"></div></div>
+        <div class="card stack"><h3>Camera health</h3><div id="health"></div>
+          <p class="mute" id="roleline"></p></div>
+      </div>
     </div>
   </section>
 
@@ -724,7 +731,13 @@ function eventCard(e) {
 async function loadSafety() {
   try {
     me = await api('/api/me');
-    const [evs, health] = await Promise.all([api('/api/events?status=open'), api('/api/camera-health')]);
+    const [evs, health, dens] = await Promise.all([api('/api/events?status=open'), api('/api/camera-health'), api('/api/density')]);
+    $('#density').replaceChildren(...(dens.length ? dens.map((d) => el('div', { class: 'dz ' + d.status },
+      el('div', {}, el('b', {}, `${d.zone}`), el('span', { class: 'mute' }, ` · ${d.camera}`)),
+      el('div', {}, el('span', { class: 'big' }, String(d.count)), ' people',
+        d.density_per_m2 != null ? el('span', { class: 'mute' }, `  ·  ${d.density_per_m2} per m² over ${d.area_m2} m²`) : el('span', { class: 'mute' }, '  ·  no calibration: count only')),
+      el('div', { class: 'mute' }, `${d.status === 'uncalibrated' ? 'uncalibrated' : d.status.toUpperCase()} · trend ${d.trend_per_min > 0 ? '+' : ''}${d.trend_per_min}/min${d.assumed ? ' · demo calibration (floor size assumed, not measured)' : ''}`)))
+      : [el('div', { class: 'mute' }, 'No zones on the running cameras (see configs/zones.yaml)')]));
     $('#events').replaceChildren(...(evs.length ? evs.map(eventCard) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls and people lying still appear here.')]));
     $('#health').replaceChildren(...(health.length ? health.map((h) => el('div', { class: 'hcam' + (h.offline ? ' off' : '') }, el('b', {}, h.id), el('span', {}, h.offline ? 'OFFLINE' : `${h.fps} fps · ${h.latency_ms} ms`), el('span', { class: 'mute' }, `reconnects ${h.reconnects}`))) : [el('div', { class: 'mute' }, 'No cameras running')]));
     $('#roleline').textContent = `You are signed in as: ${me.role}`;

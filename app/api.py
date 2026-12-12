@@ -61,6 +61,9 @@ async def lifespan(app: FastAPI):
         video2 = os.environ.get("HS_DEMO_VIDEO2", "")
         if video2 and (ROOT / video2).exists() and "room-1" not in hub.cameras:
             hub.add_camera("room-1", str(ROOT / video2))
+        video3 = os.environ.get("HS_DEMO_VIDEO3", "")      # a crowd clip, for the density demo
+        if video3 and (ROOT / video3).exists() and "door-crowd" not in hub.cameras:
+            hub.add_camera("door-crowd", str(ROOT / video3))
 
     async def janitor():
         while True:
@@ -338,6 +341,13 @@ def event_action(eid: str, action: str, request: Request, body: ActionIn | None 
         out["webhook"] = ev_mod.post_webhook(url, ev_mod.dispatch_payload(row, actor)) if url else "no webhook configured"
         hub.db.audit(actor, "event_dispatch_webhook", f"{eid} {out['webhook']}")
     return out
+
+
+@app.get("/api/density")
+def density(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    """Latest crowd reading per zone. Readings older than a minute are dropped (the camera stopped)."""
+    now = time.time()
+    return [v for v in hub.density.values() if now - v.get("wall_ts", 0) < 60]
 
 
 @app.get("/api/camera-health")
