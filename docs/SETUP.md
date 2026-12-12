@@ -109,7 +109,7 @@ Tokens and the dispatch webhook go in a Secret, never in a file: `kubectl -n hac
 Reset: `kubectl delete ns hackstage` (also removes the volumes). It needs about 2 CPU cores and 3 GB RAM free; one replica only (SQLite, in-memory camera state).
 The pod runs as a non-root user with no extra privileges and a network policy that only admits the same namespace and an nginx ingress. For a GPU node you would need an NVIDIA
 base image and the `nvidia.com/gpu` resource: not done, the Kubernetes setup is CPU only.
-**Status:** the manifests parse and the image builds and runs (tested with Podman), but a cluster run has not been done yet.
+**Status:** the images are built, tested in CI and published to GHCR; the manifests parse, but a cluster run has not been done yet.
 
 ## C. No Docker
 ```

@@ -1,6 +1,6 @@
 # UI to-do: what the dashboard (`static/index.html`) still needs
 
-> **Status:** sections 1 to 4 are now DONE in the dashboard (category tags and filter chips on Safety events, the heightened-watch badge on camera tiles, a Queues tab, zone types on the density cards, and presets for the demo clips that ship with the repo). Section 5 is still open. Kept below as a record of what the API provides.
+> **Status:** sections 1 to 4 are DONE in the dashboard (category tags and filter chips on Safety events, the heightened-watch badge on camera tiles, a Queues tab, zone types on the density cards, and presets for the demo clips that ship with the repo). Section 5 is still open. Kept below as a record of what the API provides.
 
 The backend already sends everything below; the page just does not use it yet. Nothing here needs a backend change.
 Try it live: start the demo (see `docs/SETUP.md`), open the **Safety events** tab, and use the simulate button or wait for the demo cameras.
@@ -13,12 +13,12 @@ Do not add any wording that implies the system knows who someone is (it cannot t
 The tab was written for falls only, so the new event types currently show the wrong text. For example a left bag shows a **"Dispatch medic"** button
 and the status words say "Medic sent" and "Person got up".
 
-- Line ~814, `EVT` is a hard-coded two-entry label map. Replace it with the fields every event row already carries:
+- `EVT` was a hard-coded two-entry label map. Replace it with the fields every event row already carries:
   `e.title` (heading), `e.meaning` (one sentence under it), `e.dispatch_label` (button text). Fall back to `e.type` if missing.
-- Line ~835: the button text is fixed to `'Dispatch medic'`. Use `e.dispatch_label`.
-- Line ~813, `STATUS_WORDS`: make the words neutral or per type. Suggested: `dispatched: 'Team sent'`, `auto_cleared: 'Cleared by itself'`
+- The button text was fixed to `'Dispatch medic'`; it now uses `e.dispatch_label`.
+- `STATUS_WORDS` (search for it in `static/index.html`): make the words neutral or per type. Suggested: `dispatched: 'Team sent'`, `auto_cleared: 'Cleared by itself'`
   (the note on the event already says why, e.g. "owner came back", "queue got shorter").
-- The explanatory sentence on line ~423 says "Falls and people lying still": widen it to "Falls, bags, restricted areas, tampering, crowds and queues".
+- The explanatory sentence on the Safety events tab said "Falls and people lying still": widen it to "Falls, bags, restricted areas, tampering, crowds and queues".
 - Show `e.note` on the row. It is a human sentence written by the backend ("4 people waiting at demo toilet queue for 10 s. Open more toilets...").
 - The false-alarm reasons list now has more values (`authorised_person`, `owner_nearby`, `camera_work`, `planned_or_drill`). Only offer the ones that make sense
   for the type if you want it tidy; the server accepts any of them.

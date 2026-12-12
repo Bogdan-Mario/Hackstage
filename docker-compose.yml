@@ -13,7 +13,7 @@
 #   RENDER_GID=$(stat -c %g /dev/dri/renderD128) docker compose --profile intel up -d app-intel
 # Reset everything: docker compose --profile intel down -v
 #
-# Settings: HS_PORT (default 8765), HS_MEM_LIMIT (default 4g), RENDER_GID (group of /dev/dri/renderD128, for app-intel),
+# Settings: HS_BIND (default 127.0.0.1, this computer only), HS_PORT (default 8765), HS_MEM_LIMIT (default 4g), RENDER_GID (group of /dev/dri/renderD128, for app-intel),
 #           HS_IMAGE / HS_IMAGE_INTEL (another image or tag, e.g. ghcr.io/bogdan-mario/hackstage:sha-1a2b3c4 or a local build).
 
 x-app: &app
@@ -21,7 +21,9 @@ x-app: &app
   build:                               # used by `docker compose build` when you want a local image instead
     context: .
     args: { ACCEL: cpu }
-  ports: ["${HS_PORT:-8765}:8765"]
+  # only this computer by default. HS_BIND=0.0.0.0 opens it to the network: set HS_TOKEN_VIEWER/_OPERATOR/_ADMIN first,
+  # without tokens everyone who can reach the port is admin
+  ports: ["${HS_BIND:-127.0.0.1}:${HS_PORT:-8765}:8765"]
   volumes:
     - data:/app/data                   # database, alert snapshots (seeded from the image on first start)
     - models:/home/app/.insightface    # face model, downloaded on first start

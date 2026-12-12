@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0f17">
 <title>Festival friends</title>
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/vali-icon-192.png">
 <style>
   :root { --bg:#0b0f17; --s1:#121826; --s2:#182034; --line:#263149; --text:#e9eef7; --mute:#93a0b8; --accent:#5b8cff; --ok:#34d399; --warn:#fbbf24; }
   * { box-sizing:border-box; }
@@ -39,7 +41,7 @@
 </style>
 </head>
 <body>
-<header><b>Beach Please! · friends</b><h1 id="who">Loading…</h1></header>
+<header><b><span id="fest">Festival</span> · friends</b><h1 id="who">Loading…</h1></header>
 <main>
   <div class="card mute" id="intro">If one of your group is lost and festival security confirms they have been found, you get a message here. Keep this page open, or turn on alerts below.</div>
   <button id="alerts" type="button" hidden>Turn on phone alerts</button>
@@ -57,10 +59,14 @@
 <script>
 const token = location.pathname.split('/').pop();
 const $ = (s) => document.querySelector(s);
-let seen = null, state = null;
+let seen = null, state = null, lastList = '';
 
 function esc(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
 function render(msgs, fresh) {
+  // only touch the page when something changed: the list is a live region, rewriting it every poll re-reads it aloud
+  const key = JSON.stringify([msgs.map((m) => m.id), [...fresh]]);
+  if (key === lastList) return;
+  lastList = key;
   $('#list').innerHTML = msgs.length ? msgs.map((m) => `<article class="card msg${fresh.has(m.id) ? ' new' : ''}">
       <h2>${esc(m.title)}</h2><p style="margin:0 0 6px">${esc(m.body)}</p>
       <time>${new Date(m.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></article>`).join('')
@@ -72,6 +78,7 @@ async function poll() {
     if (!r.ok) throw new Error(r.status === 404 ? 'This link is not valid any more.' : 'Cannot reach the festival server.');
     state = await r.json();
     $('#who').textContent = `${state.name} · ${state.group}`;
+    if (state.festival) $('#fest').textContent = state.festival;
     const ids = new Set(state.messages.map((m) => m.id));
     const fresh = new Set(seen ? [...ids].filter((i) => !seen.has(i)) : []);
     if (fresh.size) {
@@ -81,7 +88,7 @@ async function poll() {
     }
     seen = ids; render(state.messages, fresh);
     $('#alerts').hidden = !('Notification' in window) || Notification.permission === 'granted';
-  } catch (e) { $('#list').innerHTML = `<div class="empty err"><b>${esc(e.message)}</b></div>`; }
+  } catch (e) { lastList = ''; $('#list').innerHTML = `<div class="empty err"><b>${esc(e.message)}</b></div>`; }
 }
 
 // Phone alerts: browser notifications while the page is open, plus Web Push when the server has VAPID keys.
@@ -101,7 +108,7 @@ $('#alerts').onclick = async () => {
 // ---- friend ping ----
 function h(tag, cls, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) e.append(typeof k === 'string' ? document.createTextNode(k) : k); return e; }
 const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? 'just now' : `${m} min ago`; };
-let seenPings = null;
+let seenPings = null, lastPings = '';
 async function post(path, body) {
   const r = await fetch(`/api/m/${encodeURIComponent(token)}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const d = await r.json().catch(() => ({}));
@@ -112,14 +119,17 @@ function renderPing(st) {
   $('#find').hidden = !st.friends.length;
   // incoming pings that still wait for an answer
   const open = st.incoming.filter((p) => p.status === 'sent');
-  $('#pings').replaceChildren(...open.map((p) => {
+  // rebuild the incoming pings only when they changed, and never while an answer menu is open (it would close)
+  const pingKey = open.map((p) => p.id).join();
+  const choosing = $('#pings').contains(document.activeElement) && document.activeElement.tagName === 'SELECT';
+  if (pingKey !== lastPings && !choosing) { lastPings = pingKey; $('#pings').replaceChildren(...open.map((p) => {
     const sel = h('select'); sel.append(h('option', '', 'Tell them where you are…')); sel.firstChild.value = '';
     for (const a of st.answers) { const o = h('option', '', a.label); o.value = a.id; sel.append(o); }
-    sel.onchange = async () => { if (!sel.value) return; try { await post(`ping/${p.id}/answer`, { answer: sel.value }); poll(); } catch (e) { alert(e.message); } };
+    sel.onchange = async () => { if (!sel.value) return; sel.blur(); try { await post(`ping/${p.id}/answer`, { answer: sel.value }); poll(); } catch (e) { alert(e.message); } };
     const no = h('button', 'ghost', 'Not now'); no.type = 'button';
     no.onclick = async () => { try { await post(`ping/${p.id}/answer`, { answer: 'cant_now' }); poll(); } catch (e) { alert(e.message); } };
     return h('div', 'card ping', h('h2', '', `${p.from} is looking for you`), h('div', 'mute', `Asked ${ago(p.ts)}. Only the area you pick is shared.`), sel, no);
-  }));
+  })); }
   const ids = new Set(open.map((p) => p.id));
   if (seenPings && [...ids].some((i) => !seenPings.has(i))) { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); }
   seenPings = ids;
@@ -136,7 +146,12 @@ function renderPing(st) {
 }
 $('#mute').onchange = async (e) => { try { await post('mute-pings', { mute: e.target.checked }); } catch (x) { alert(x.message); } };
 const _poll = poll;
-poll = async function () { await _poll(); if (state) renderPing(state); };
+let polling = false;
+poll = async function () {   // one request at a time: a slow network must not pile up overlapping polls
+  if (polling) return;
+  polling = true;
+  try { await _poll(); if (state) renderPing(state); } finally { polling = false; }
+};
 poll(); setInterval(poll, 4000);
 </script>
 </body>

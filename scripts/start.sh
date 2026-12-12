@@ -33,7 +33,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 RUN_DIR="data/run"
-PID_FILE="$RUN_DIR/hackstage.pid"
+PID_FILE="$RUN_DIR/vali.pid"
+# a background app started before the rename still writes the old file: stop/logs must still find it
+[[ ! -f "$PID_FILE" && -f "$RUN_DIR/hackstage.pid" ]] && PID_FILE="$RUN_DIR/hackstage.pid"
 LOG_FILE="$RUN_DIR/server.log"
 HS_IMAGE="${HS_IMAGE:-ghcr.io/bogdan-mario/hackstage:latest}"          # docker-compose.yml reads the same two variables
 HS_IMAGE_INTEL="${HS_IMAGE_INTEL:-ghcr.io/bogdan-mario/hackstage:latest-intel}"
@@ -282,7 +284,10 @@ cmd_status() {
   [[ "${1:-}" == --port ]] && port=${2:?}
   if curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; then
     say "up on http://localhost:$port"
-    curl -fsS "http://127.0.0.1:$port/api/cameras" | tr '{' '\n' | sed -n 's/.*"id":"\([^"]*\)".*"status":"\([^"]*\)".*"fps":\([0-9.]*\).*/  \1: \2, \3 fps/p'; echo
+    local auth=()   # with access tokens configured the camera list needs one (any role may read it)
+    local tok="${HS_TOKEN_ADMIN:-${HS_TOKEN_OPERATOR:-${HS_TOKEN_VIEWER:-${HS_TOKEN:-}}}}"
+    [[ -n "$tok" ]] && auth=(-H "x-token: $tok")
+    curl -fsS ${auth[@]+"${auth[@]}"} "http://127.0.0.1:$port/api/cameras" | tr '{' '\n' | sed -n 's/.*"id":"\([^"]*\)".*"status":"\([^"]*\)".*"fps":\([0-9.]*\).*/  \1: \2, \3 fps/p'; echo
   else
     say "not answering on port $port"; exit 1
   fi
