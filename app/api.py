@@ -78,7 +78,8 @@ async def lifespan(app: FastAPI):
     phone = None
     if os.environ.get("HS_PHONE_ALERTS") == "1":      # opt-in: staff phone pushes (policy in configs/analytics.yaml)
         from app.analytics.phone import PhoneAlerts
-        phone = PhoneAlerts(hub, ANALYTICS["phone_alerts"])
+        from app.notify import _webpush
+        phone = PhoneAlerts(hub, ANALYTICS["phone_alerts"], _webpush)
         phone.start()
     task = asyncio.create_task(janitor())
     yield

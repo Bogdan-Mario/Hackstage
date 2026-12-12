@@ -79,15 +79,15 @@ def compose(msg: dict) -> tuple[str, str]:
 class PhoneAlerts(threading.Thread):
     """Polls the event table every few seconds and pushes what the policy allows to every subscribed staff phone."""
 
-    def __init__(self, hub, cfg: dict):
+    def __init__(self, hub, cfg: dict, send):
+        """`send(subscription_json, title, body, url=, tag=) -> status` is passed in (app.notify), so this package never imports it."""
         super().__init__(daemon=True, name="phone-alerts")
-        self.hub = hub
+        self.hub, self.send = hub, send
         override = os.environ.get("HS_PHONE_CONSOLE_FIRST_S")
         self.policy = PhonePolicy(cfg, float(override) if override not in (None, "") else None)
         self.stop_event = threading.Event()
 
     def run(self) -> None:
-        from app.notify import _webpush
         while not self.stop_event.wait(3.0):
             try:
                 devices = self.hub.db.staff_devices(subscribed_only=True)
@@ -97,7 +97,7 @@ class PhoneAlerts(threading.Thread):
                     title, body = compose(msg)
                     eid = msg["event"]["id"] if msg["kind"] == "alert" else None
                     for d in devices:
-                        status = _webpush(d["push_sub"], title, body, url=f"/s/{d['token']}", tag=msg["event"]["type"] if eid else "summary")
+                        status = self.send(d["push_sub"], title, body, url=f"/s/{d['token']}", tag=msg["event"]["type"] if eid else "summary")
                         self.hub.db.add_phone_alert(d["id"], eid, title, body, status)
                         self.hub.db.audit("system", "phone_push", f"{eid or 'summary'} {d['name']} {status}")
             except Exception:                                  # a push problem must never stop the loop
