@@ -1113,6 +1113,10 @@ async function loadStats() {
 /* ---------- cameras ---------- */
 const tiles = new Map();
 const camsBox = $('#cams');
+// A browser allows 6 connections per host and every live video holds one. On this PC, load the videos through the other
+// loopback name so buttons and alert photos keep their own connections. Elsewhere (LAN) nothing changes.
+const OTHER_LOOPBACK = { localhost: '127.0.0.1', '127.0.0.1': 'localhost' }[location.hostname];
+const STREAM_BASE = OTHER_LOOPBACK ? `${location.protocol}//${OTHER_LOOPBACK}:${location.port}` : '';
 let maxed = null;   // id of the camera filling the screen, or null
 function maximize(id) {
   if (maxed) tiles.get(maxed)?.root.classList.remove('max');
@@ -1157,7 +1161,7 @@ async function loadCameras() {
       };
       const close = el('button', { class: 'btn small max-x', type: 'button', title: 'Back to all cameras (Esc)', 'aria-label': 'Close full view' }, '✕');
       close.onclick = () => maximize(null);
-      const img = el('img', { 'data-src': `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` });
+      const img = el('img', { 'data-src': `${STREAM_BASE}/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` });
       img.onclick = () => maximize(maxed === c.id ? null : c.id);
       const root = el('div', { class: 'cam' },
         el('div', { class: 'bar' }, dot, el('b', {}, c.id), watch, meta,
