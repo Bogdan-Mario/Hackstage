@@ -895,7 +895,7 @@
 
   <!-- ============ SAFETY EVENTS ============ -->
   <section class="view" id="view-safety">
-    <p class="lead">Falls and people lying still, found from body pose only: <b>no faces, no names</b>. A person decides every alert; nothing is dispatched automatically.</p>
+    <p class="lead">Falls, people lying still, bags left alone, restricted areas, covered cameras, tailgating and sudden crowd movement. Found from body shape and movement only: <b>no faces, no names</b>. A person decides every alert; nothing is dispatched automatically.</p>
     <div class="two">
       <div class="stack"><h3>Open events</h3><div id="events" class="stack"></div>
         <button class="btn small primary" id="simevt" type="button" hidden>Add a simulated event (demo)</button></div>
@@ -1285,7 +1285,7 @@ $('#enrol').onsubmit = async (ev) => {
 };
 
 /* ---------- safety events ---------- */
-const STATUS_WORDS = { new: 'Waiting for you', acknowledged: 'Seen, not yet sent', dispatched: 'Medic sent', resolved: 'Resolved', false_alarm: 'False alarm', auto_cleared: 'Person got up' };
+const STATUS_WORDS = { new: 'Waiting for you', acknowledged: 'Seen, not yet sent', dispatched: 'Help sent', resolved: 'Resolved', false_alarm: 'False alarm', auto_cleared: 'Cleared by itself' };
 const EVT = { person_down_still: 'Person down and not moving', possible_fall: 'Possible fall' };
 let me = { role: 'admin', can: [], false_alarm_reasons: [] };
 function eventCard(e) {
@@ -1299,7 +1299,7 @@ function eventCard(e) {
   reasons.onchange = () => { if (reasons.value) act('false_alarm', { reason: reasons.value }); };
   const snap = e.snapshot ? el('img', { src: `/api/events/${enc(e.id)}/snapshot.jpg?${q()}`, alt: 'blurred snapshot', style: 'max-width:100%;border-radius:4px' }) : '';
   return el('div', { class: 'card evt ' + e.status },
-    el('h4', {}, EVT[e.type] || e.type),
+    el('h4', {}, e.title || EVT[e.type] || e.type), e.meaning ? el('p', { class: 'mute', style: 'margin:0 0 6px;font-size:13px' }, e.meaning) : '',
     el('dl', { class: 'facts' }, el('dt', {}, 'Where'), el('dd', {}, e.zone && e.zone !== e.camera_id ? `${e.zone} (${e.camera_id})` : e.camera_id),
       el('dt', {}, 'When'), el('dd', {}, `${clock(e.ts_alert)}, ${ago(e.ts_alert)}`),
       el('dt', {}, 'Sure'), el('dd', {}, `${Math.round((e.confidence || 0) * 100)}%`),
@@ -1307,7 +1307,7 @@ function eventCard(e) {
     e.note ? el('div', { class: 'mute' }, e.note) : '', snap,
     el('div', { class: 'row' },
       e.status === 'new' && can('acknowledge') ? btn('Acknowledge', 'acknowledge') : '',
-      ['new', 'acknowledged'].includes(e.status) && can('dispatch') ? btn('Dispatch medic', 'dispatch', 'primary') : '',
+      ['new', 'acknowledged'].includes(e.status) && can('dispatch') ? btn(e.dispatch_label || 'Dispatch', 'dispatch', 'primary') : '',
       can('resolve') ? btn('Resolve', 'resolve', 'ok') : '', can('false_alarm') && e.status !== 'dispatched' ? reasons : ''));
 }
 function eventGroup(list) {
@@ -1336,7 +1336,7 @@ async function loadSafety() {
       d.assumed ? el('div', { class: 'mute' }, 'Demo floor size: assumed, not measured on site.') : ''))
       : [el('div', { class: 'mute' }, 'No zones on the running cameras (see configs/zones.yaml)')]));
     const groups = new Map(); for (const e of evs) { const k = e.camera_id + '|' + e.type; (groups.get(k) || groups.set(k, []).get(k)).push(e); }
-    $('#events').replaceChildren(...(evs.length ? [...groups.values()].map(eventGroup) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls and people lying still appear here.')]));
+    $('#events').replaceChildren(...(evs.length ? [...groups.values()].map(eventGroup) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls, left bags, restricted areas, covered cameras and crowd surges appear here.')]));
     $('#health').replaceChildren(...(health.length ? health.map((h) => el('div', { class: 'hcam' + (h.offline ? ' off' : '') }, el('b', {}, h.id), el('span', {}, h.offline ? 'OFFLINE' : `${h.fps} fps · ${h.latency_ms} ms`), el('span', { class: 'mute' }, `reconnects ${h.reconnects}`))) : [el('div', { class: 'mute' }, 'No cameras running')]));
     $('#roleline').textContent = `You are signed in as: ${me.role}`;
     $('#simevt').hidden = !me.can.includes('configure');
