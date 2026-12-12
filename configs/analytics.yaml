@@ -13,6 +13,7 @@ zone_types:
   beach:       {analysed: true,  lying_normal: true,  down_still_s: 20}   # needs a rapid drop AND bystander reaction
   lawn:        {analysed: true,  lying_normal: true,  down_still_s: 20}
   chill:       {analysed: true,  lying_normal: true,  down_still_s: 20}
+  demo:        {analysed: true,  lying_normal: false, down_still_s: 1, confirm_s: 0.75}   # short clips only, never for a real site
   stage_front: {analysed: false, lying_normal: false, down_still_s: 0}    # density and surge monitoring only
 
 fall:

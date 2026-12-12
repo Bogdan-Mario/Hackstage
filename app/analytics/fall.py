@@ -220,7 +220,7 @@ class FallDetector:
             if tr.suppressed:
                 return out
             lying_ok = (not rule["lying_normal"]) or (tr.rapid and self._bystanders_react(near, tr))
-            if (tr.rapid and not tr.possible_sent and t - tr.down_since >= f["confirm_s"]
+            if (tr.rapid and not tr.possible_sent and t - tr.down_since >= rule.get("confirm_s", f["confirm_s"])
                     and tr.still_since is not None and lying_ok):
                 tr.possible_sent = True
                 ev = self._event("possible_fall", tr, obs, t, zname, ztype, fe)
