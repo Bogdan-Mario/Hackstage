@@ -1,0 +1,17 @@
+[
+  {
+    "kind": "covered",
+    "start_s": 20,
+    "end_s": 35
+  },
+  {
+    "kind": "defocused",
+    "start_s": 55,
+    "end_s": 70
+  },
+  {
+    "kind": "moved",
+    "start_s": 90,
+    "end_s": 105
+  }
+]
