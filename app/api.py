@@ -671,11 +671,11 @@ async def staff_subscribe(token: str, request: Request, hub: Hub = Depends(get_h
 
 @app.get("/api/alerts/{aid}/snapshot.jpg")
 def snapshot(aid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
-    row = next((a for a in hub.db.list_alerts(500) if a["id"] == aid), None)
+    row = hub.db.get_alert(aid)       # by id: the old lookup only searched the newest 500 alerts, so older photos 404ed
     if not row or not row["snapshot"] or not Path(row["snapshot"]).exists():
         raise HTTPException(404, "snapshot not found (may have expired)")
     hub.db.audit(actor, "view_snapshot", aid)
-    return FileResponse(row["snapshot"], media_type="image/jpeg")
+    return FileResponse(row["snapshot"], media_type="image/jpeg", headers={"Cache-Control": "private, max-age=60"})
 
 
 @app.get("/api/persons/{pid}/thumb.jpg")

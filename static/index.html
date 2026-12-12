@@ -1160,12 +1160,14 @@ function alertCard(a) {
   const st = strength(a.score), done = !isPending(a);
   const ref = el('img', { src: `/api/persons/${enc(a.person_id)}/thumb.jpg?${q()}`, alt: 'Photo on watchlist' });
   ref.onerror = () => ref.replaceWith(el('div', { class: 'ph' }, 'No photo'));
+  const snap = el('img', { src: `/api/alerts/${enc(a.id)}/snapshot.jpg?${q()}`, alt: 'Seen on camera', loading: 'lazy' });
+  snap.onerror = () => snap.replaceWith(el('div', { class: 'ph' }, 'Photo not available'));   // expired or not loaded: say so, not a dark box
   return el('article', { class: `alert ${a.category}${done ? ' reviewed' : ''}${a._new ? ' new' : ''}` },
     el('div', { class: 'head' }, pill(a.category), el('b', {}, a.name),
       done ? el('span', { class: 'verdict ' + a.status }, a.status === 'confirmed' ? `Confirmed by ${a.reviewed_by}` : `Dismissed by ${a.reviewed_by}`) : '',
       el('span', { class: 'when', 'data-ts': a.ts, title: new Date(a.ts * 1000).toLocaleString() }, `${ago(a.ts)}, ${a.camera}`)),
     el('div', { class: 'compare' },
-      el('figure', {}, el('img', { src: `/api/alerts/${enc(a.id)}/snapshot.jpg?${q()}`, alt: 'Seen on camera' }), el('figcaption', {}, 'Camera')),
+      el('figure', {}, snap, el('figcaption', {}, 'Camera')),
       el('div', { class: 'vs' }, 'VS'),
       el('figure', {}, ref, el('figcaption', {}, 'Watchlist'))),
     el('div', { class: 'meter', 'aria-hidden': 'true' }, el('i', { style: `width:${st.pct}%;background:${st.color}` })),

@@ -124,6 +124,10 @@ class Database:
     def list_alerts(self, limit: int = 100) -> list[dict]:
         return [self._alert_row(r) for r in self._q("SELECT * FROM alerts ORDER BY ts DESC LIMIT ?", (limit,))]
 
+    def get_alert(self, aid: str) -> dict | None:
+        rows = self._q("SELECT * FROM alerts WHERE id=?", (aid,))
+        return self._alert_row(rows[0]) if rows else None
+
     def review_alert(self, aid: str, status: str, actor: str) -> dict | None:
         self._q("UPDATE alerts SET status=?, reviewed_by=?, reviewed_ts=? WHERE id=?",
                 (status, actor, time.time(), aid))
