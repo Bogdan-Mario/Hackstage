@@ -15,6 +15,7 @@ from app.engine import FaceEngine
 from app.matcher import Watchlist
 from app.pipeline import Alert, CameraPipeline, Detection
 from app.search import SearchManager
+from app.vision import MODES as VISION_MODES, enhance, tint_for_display
 
 
 STREAM_MAX_W = 800
@@ -67,6 +68,16 @@ class CameraWorker(threading.Thread):
         # falls, bags, tampering or panic have no use for it, and face analysis is the heaviest thing the app does.
         face_cams = [c for c in os.environ.get("HS_FACE_CAMS", "").split(",") if c]
         self.faces_on = not face_cams or cam_id in face_cams
+        # picture enhancement for dark or smoky scenes (app/vision.py); HS_NIGHT_CAMS / HS_SMOKE_CAMS set it at start
+        self.vision = "off"
+        for mode, var in (("night", "HS_NIGHT_CAMS"), ("smoke", "HS_SMOKE_CAMS")):
+            if cam_id in os.environ.get(var, "").split(","):
+                self.vision = mode
+
+    def set_vision(self, mode: str) -> None:
+        if mode not in VISION_MODES:
+            raise ValueError(f"vision mode must be one of {', '.join(VISION_MODES)}")
+        self.vision = mode
 
     def raw_frame(self):
         return self._raw
@@ -86,7 +97,11 @@ class CameraWorker(threading.Thread):
             scale = STREAM_MAX_W / fw
             img = cv2.resize(frame, (STREAM_MAX_W, int(fh * scale)), interpolation=cv2.INTER_AREA)
         else:
-            scale, img = 1.0, (frame.copy() if dets else frame)   # the raw frame is shared: never draw on it
+            scale, img = 1.0, frame
+        mode = self.vision                      # picture filter for the viewer, applied after resizing (cheaper)
+        img = tint_for_display(enhance(img, mode), mode)
+        if img is frame and dets:
+            img = frame.copy()                  # the raw frame is shared: never draw on it
         draw(img, dets, scale)
         ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 60])
         if ok:
@@ -98,6 +113,7 @@ class CameraWorker(threading.Thread):
                 continue
             self._face_ready.clear()
             frame, t = self._face_slot
+            frame = enhance(frame, self.vision)   # face matching sees the brightened or dehazed picture
             with self.hub.engine_lock:   # waiting here is fine: only this thread waits, the video keeps playing
                 t_a = time.time()
                 faces = self.hub.engine.analyze(frame)
@@ -135,7 +151,9 @@ class CameraWorker(threading.Thread):
                     break
                 continue
             self.last_frame_ts = t0
-            self._raw = (frame, self._raw[1] + 1)   # cap.read() returns a fresh array, so sharing it needs no copy
+            # safety watchers get the original picture (a filter must not hide a covered lens from the tamper check);
+            # cap.read() returns a fresh array, so sharing it needs no copy
+            self._raw = (frame, self._raw[1] + 1)
             if self.faces_on and i % self.stride == 0:
                 # hand the newest frame to the face thread; if it is still busy, this replaces the one it has not
                 # started yet (the face check runs a little less often on a busy machine, the video does not slow down)

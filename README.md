@@ -29,6 +29,13 @@ The dashboard has an **Add a camera** form, or use the API:
 `curl -X POST localhost:8765/api/cameras -H "content-type: application/json" -d "{\"id\":\"webcam\",\"source\":\"0\"}"`
 (source = webcam index, video file path, or `rtsp://` URL).
 
+## Night / smoke picture mode
+Each camera tile has a **Normal · Night · Smoke** switch (API: `PUT /api/cameras/{id}/vision` with `{"mode": "off|night|smoke"}`).
+**Night** brightens dark scenes (adaptive gamma + local contrast) and shows them as green night vision; **Smoke** clears haze
+from smoke machines and pyro (dark-channel dehaze) and keeps colours. Face matching uses the enhanced picture; the safety
+watchers (tamper, falls, bags, crowd) keep the original one so a filter cannot hide a covered lens. Set at start with
+`HS_NIGHT_CAMS=gate-1` / `HS_SMOKE_CAMS=door-crowd`. Code: `app/vision.py`.
+
 ## Find a lost person in recorded footage
 Dashboard tab **Find a person**: pick a video from `data/video`, upload 1+ photos, press Search. You get a timeline of
 sightings (merged within 3 s), the last-seen time, a thumbnail per sighting and a Watch button that opens the video at
