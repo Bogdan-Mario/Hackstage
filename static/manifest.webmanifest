@@ -1,0 +1,13 @@
+{
+  "name": "V.A.L.I. – Vision AI for Live Intervention",
+  "short_name": "V.A.L.I.",
+  "description": "Festival safety alerts for staff",
+  "display": "standalone",
+  "background_color": "#120e16",
+  "theme_color": "#120e16",
+  "icons": [
+    { "src": "/static/vali-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/vali-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/static/vali-logo.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

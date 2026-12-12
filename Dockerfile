@@ -72,6 +72,6 @@ ENV PATH=/opt/venv/bin:$PATH HOME=/home/app PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE
     HS_BAGS=1 HS_BAG_CAMS=bag-1 HS_BAG_UNATTENDED_S=10 HS_INTRUSION=1 HS_TAILGATE=1 \
     HS_TAMPER=1 HS_TAMPER_CAMS=tamper-1 HS_PANIC=1 HS_PANIC_CAMS=panic-1
 EXPOSE 8765
-HEALTHCHECK --interval=30s --timeout=5s --start-period=120s CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8765/api/health',timeout=4)"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8765/api/health',timeout=4)"
 ENTRYPOINT ["scripts/docker_entrypoint.sh"]
 CMD ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8765"]

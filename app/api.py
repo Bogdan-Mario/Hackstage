@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import secrets
 import time
@@ -30,8 +31,10 @@ from app.search import SearchBusy
 from app.service import STREAM_FPS, Hub
 
 MAX_UPLOAD = 10 * 1024 * 1024
+FESTIVAL = os.environ.get("HS_FESTIVAL", "Beach, Please!")   # shown on the console and the friends' phone page
 TOKEN = os.environ.get("HS_TOKEN", "")  # optional shared operator token
 ROOT = Path(__file__).resolve().parents[1]
+log = logging.getLogger("vali")
 
 
 def auth(request: Request) -> str:
@@ -90,8 +93,12 @@ async def lifespan(app: FastAPI):
         # HS_DEMO_EXTRA="id=path,id=path": more demo cameras (bag, tamper and panic clips for the security watchers)
         for pair in [x for x in os.environ.get("HS_DEMO_EXTRA", "").split(",") if "=" in x]:
             cid, rel = (v.strip() for v in pair.split("=", 1))
-            if cid and (ROOT / rel).exists() and cid not in hub.cameras:
+            if not cid or cid in hub.cameras:
+                continue
+            if (ROOT / rel).exists():
                 hub.add_camera(cid, str(ROOT / rel))
+            else:   # optional clips (not redistributable) may be missing: no broken tile, just a note in the log
+                log.info("demo camera %s skipped: %s not found", cid, rel)
 
     async def janitor():
         while True:
@@ -137,7 +144,8 @@ def index():
 
 @app.get("/api/health")
 def health(hub: Hub = Depends(get_hub)):
-    return {"ok": True, "watchlist": len(hub.watchlist), "cameras": len(hub.cameras), "devices": accel.summary()}
+    return {"ok": True, "festival": FESTIVAL, "watchlist": len(hub.watchlist), "cameras": len(hub.cameras),
+            "devices": accel.summary()}
 
 
 # ---- watchlist ----
@@ -485,7 +493,7 @@ def phone_feed(token: str, hub: Hub = Depends(get_hub)):
     from app import friendping as fp
     cfg = ANALYTICS["friend_ping"]
     since = time.time() - cfg["expire_s"]
-    return {"name": me["name"], "group": me["group_name"], "push": bool(me["push_sub"]),
+    return {"name": me["name"], "group": me["group_name"], "festival": FESTIVAL, "push": bool(me["push_sub"]),
             "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""), "messages": msgs,
             "mute_pings": bool(me["mute_pings"]),
             "friends": [{"id": m["id"], "name": m["name"]} for m in hub.db.group_mates(me["id"])],      # ids and names only, never tokens

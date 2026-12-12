@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#120e16">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="icon" href="/static/vali-logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/vali-icon-192.png">
 <title>V.A.L.I. staff alerts</title>
 <style>
   :root { --bg:#120e16; --s1:#1a1520; --s2:#231c2b; --line:#2f2639; --text:#ece8ef; --mute:#9b90a6; --em:#2e8663; --bad:#c0485c; --warn:#c28d2c; }
@@ -40,12 +43,14 @@
   button.dispatch { background:#8a2f3f; border-color:#c0485c; }
   button.dispatch.armed { background:#c0485c; }
   button.ghost { background:transparent; color:var(--text); border-color:var(--line); }
+  .offline { background:#3a1d24; border:1px solid var(--bad); color:#f1c6cd; border-radius:10px; padding:10px 14px; font-size:14px; }
   select { width:100%; padding:11px; border-radius:10px; border:1px solid var(--line); background:var(--s2); color:var(--text); font:inherit; }
 </style>
 </head>
 <body>
 <header><b>V.A.L.I.</b><h1 id="who">Staff alerts</h1></header>
 <main>
+  <div id="offline" class="offline" role="status" hidden>Connection lost – retrying…</div>
   <div class="card">
     <p id="state" class="mute">Checking…</p>
     <button id="enable" type="button" hidden>Allow alerts on this phone</button>
@@ -61,10 +66,15 @@ const token = location.pathname.split('/').pop();
 const $ = (s) => document.querySelector(s);
 const b64ToBytes = (b) => Uint8Array.from(atob(b.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
 let state = null;
+const offline = (on) => { $('#offline').hidden = !on; };
+// one request at a time per poller: a slow network must not pile up overlapping requests
+function poll(fn, ms) { let running = false; const tick = async () => { if (running) return; running = true; try { await fn(); } finally { running = false; } }; tick(); return setInterval(tick, ms); }
 function el(tag, cls, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) e.append(typeof k === 'string' ? document.createTextNode(k) : k); return e; }
 async function load() {
-  const r = await fetch(`/api/s/${encodeURIComponent(token)}`);
-  if (!r.ok) { $('#state').textContent = 'This link is not valid any more. Ask for a new one.'; return; }
+  let r;
+  try { r = await fetch(`/api/s/${encodeURIComponent(token)}`); } catch { offline(true); return; }
+  offline(false);
+  if (!r.ok) { $('#state').textContent = r.status === 404 ? 'This link is not valid any more. Ask for a new one.' : 'The server had a problem. Retrying…'; return; }
   state = await r.json();
   $('#who').textContent = state.name;
   const can = 'serviceWorker' in navigator && 'PushManager' in window;
@@ -109,15 +119,23 @@ function card(e, reasons) {
   if (e.id === focusId) setTimeout(() => c.scrollIntoView({ block: 'center' }), 50);
   return c;
 }
+let eventsDirty = false;
 async function loadEvents() {
   if (busy) return;
+  const box = $('#events');
+  // someone is choosing a false-alarm reason: rebuilding the list now would close the menu under their finger
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') { eventsDirty = true; return; }
   try {
     const r = await fetch(`/api/s/${encodeURIComponent(token)}/events`);
+    offline(false);
     if (!r.ok) return;
     const d = await r.json();
-    $('#events').replaceChildren(...(d.events.length ? d.events.map((e) => card(e, d.false_alarm_reasons)) : [el('div', 'empty', el('b', '', 'Nothing needs attention'), 'Open events appear here and you can act on them.')]));
-  } catch (e) { /* offline: keep what is shown */ }
+    if (box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') { eventsDirty = true; return; }
+    eventsDirty = false;
+    box.replaceChildren(...(d.events.length ? d.events.map((e) => card(e, d.false_alarm_reasons)) : [el('div', 'empty', el('b', '', 'Nothing needs attention'), 'Open events appear here and you can act on them.')]));
+  } catch (e) { offline(true); /* keep what is shown */ }
 }
+$('#events').addEventListener('focusout', () => { if (eventsDirty) setTimeout(loadEvents, 0); });
 $('#enable').onclick = async () => {
   try {
     const perm = await Notification.requestPermission();
@@ -129,7 +147,7 @@ $('#enable').onclick = async () => {
     load();
   } catch (e) { $('#state').textContent = 'Could not turn alerts on: ' + e.message; }
 };
-load(); loadEvents(); setInterval(load, 10000); setInterval(loadEvents, 4000);
+poll(load, 10000); poll(loadEvents, 4000);
 </script>
 </body>
 </html>

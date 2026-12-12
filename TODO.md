@@ -1,6 +1,6 @@
 # TODO
 
-Living list of what is decided but not built yet. Newest decisions first. Docs (DEMO.md, PROGRESS.md, README refresh) are done last.
+Living list of what is decided but not built yet. Newest decisions first. Current state: `docs/STATUS.md`.
 
 ## Phone alerts (BUILT and tested on an iPhone; kept as a record)
 
@@ -44,7 +44,7 @@ Anti-spam rules for everything:
 - Revoke the link and stop the tunnel after the demo.
 
 ## Containers and Kubernetes
-- Image build and a real cluster run are **not done** (Docker Desktop was off). Steps: start Docker Desktop, `sh scripts/build_image.sh`, enable Kubernetes, `kubectl apply -f k8s/hackstage.yaml`.
+- The CPU and Intel images are built, tested in CI and published to GHCR. A real cluster run is **not done**: `kubectl apply -f k8s/hackstage.yaml` on any cluster that can pull the image.
 - The bag and panic demo cameras are skipped in a container (their clips are not redistributable).
 
 ## UI work for the colleagues
@@ -57,4 +57,4 @@ See `docs/UI_TODO.md` (event wording and buttons, heightened-watch badge, quiete
 - Everything runs on one PC; only the face, pose and object models use the GPU.
 
 ## Docs, last
-DEMO.md, PROGRESS.md, README refresh, `docs/SETUP.md` additions for the crowd rules and phone alerts.
+DEMO.md, `docs/STATUS.md`, README refresh, `docs/SETUP.md` additions for the crowd rules and phone alerts.

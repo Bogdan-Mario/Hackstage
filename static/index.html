@@ -801,6 +801,7 @@
     .alert { display: block; }
     .alert .actions { flex-direction: row; margin-top: 12px; }
   }
+  .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 </style>
 </head>
 <body>
@@ -813,7 +814,7 @@
       <small>Vision AI for Live Intervention</small>
     </div>
   </div>
-  <div class="stats" aria-live="polite">
+  <div class="stats">
     <div class="chip" title="Cameras that are currently working"><b id="s-cams">–</b><span>cameras online</span></div>
     <div class="chip" title="People security is looking for"><b id="s-watch">–</b><span>on watchlist</span></div>
     <div class="chip alertchip" id="chip-alerts" title="Possible matches waiting for a person to check them"><b id="s-pending">0</b><span>alerts to check</span></div>
@@ -824,7 +825,7 @@
   <details class="settings">
     <summary class="btn small">Settings</summary>
     <div class="pop">
-      <label class="f">Your name (saved in the activity log)<input type="text" id="operator" placeholder="e.g. Miruna"></label>
+      <label class="f">Your name (saved in the activity log)<input type="text" id="operator" placeholder="e.g. Operator 1"></label>
       <label class="f">Access token (if the server needs one)<input type="password" id="token" placeholder="optional"></label>
       <label class="f"><span><input type="checkbox" id="sound" checked> Play a sound on new alerts</span></label>
       <button class="btn small primary" id="notif-btn" type="button">Enable desktop notifications</button>
@@ -833,19 +834,19 @@
 </header>
 
 <nav class="tabs" role="tablist">
-  <button role="tab" data-view="live" aria-selected="true">Live monitor <span class="badge" id="b-alerts" hidden>0</span></button>
-  <button role="tab" data-view="cases" aria-selected="false">Cases</button>
-  <button role="tab" data-view="find" aria-selected="false">Find a person</button>
-  <button role="tab" data-view="watch" aria-selected="false">Watchlist</button>
-  <button role="tab" data-view="groups" aria-selected="false">Friend groups</button>
-  <button role="tab" data-view="safety" aria-selected="false">Safety events</button>
-  <button role="tab" data-view="venues" aria-selected="false">Queues</button>
-  <button role="tab" data-view="log" aria-selected="false">Activity log</button>
+  <button role="tab" id="tab-live" aria-controls="view-live" data-view="live" aria-selected="true">Live monitor <span class="badge" id="b-alerts" hidden>0</span></button>
+  <button role="tab" id="tab-cases" aria-controls="view-cases" data-view="cases" aria-selected="false">Cases</button>
+  <button role="tab" id="tab-find" aria-controls="view-find" data-view="find" aria-selected="false">Find a person</button>
+  <button role="tab" id="tab-watch" aria-controls="view-watch" data-view="watch" aria-selected="false">Watchlist</button>
+  <button role="tab" id="tab-groups" aria-controls="view-groups" data-view="groups" aria-selected="false">Friend groups</button>
+  <button role="tab" id="tab-safety" aria-controls="view-safety" data-view="safety" aria-selected="false">Safety events</button>
+  <button role="tab" id="tab-venues" aria-controls="view-venues" data-view="venues" aria-selected="false">Queues</button>
+  <button role="tab" id="tab-log" aria-controls="view-log" data-view="log" aria-selected="false">Activity log</button>
 </nav>
 
 <main>
   <!-- ============ LIVE ============ -->
-  <section class="view on" id="view-live">
+  <section class="view on" id="view-live" role="tabpanel" aria-labelledby="tab-live">
     <div class="card how" id="how">
       <button class="btn small no x" id="how-x" type="button">Got it</button>
       <div class="step"><div class="n">1</div><div><b>Add people to look for</b><p>Add a missing person (a family gave you photos) or a person of interest (an official case) in the <em>Watchlist</em> tab.</p></div></div>
@@ -884,19 +885,20 @@
           <button class="btn small" data-f="all" aria-pressed="false" type="button">All <span id="n-all">0</span></button>
         </div>
         <button class="btn primary" id="newbar" type="button" hidden></button>
-        <div class="alerts" id="alerts" aria-live="polite"></div>
+        <div class="alerts" id="alerts"></div>
+        <div id="sr-news" class="sr-only" aria-live="polite"></div>
       </div>
     </div>
   </section>
 
   <!-- ============ CASES ============ -->
-  <section class="view" id="view-cases">
+  <section class="view" id="view-cases" role="tabpanel" aria-labelledby="tab-cases">
     <p class="lead">One card per person on the watchlist, showing where they were last seen. Use this to answer “where was this person last?” at a glance.</p>
     <div class="grid" id="cases"></div>
   </section>
 
   <!-- ============ FIND ============ -->
-  <section class="view" id="view-find">
+  <section class="view" id="view-find" role="tabpanel" aria-labelledby="tab-find">
     <p class="lead">Lost someone? Upload a photo and we scan the recorded footage and list every moment they appear. Results are suggestions: always check them yourself.</p>
     <form class="card" id="searchform">
       <div class="steps">
@@ -914,7 +916,7 @@
   </section>
 
   <!-- ============ WATCHLIST ============ -->
-  <section class="view" id="view-watch">
+  <section class="view" id="view-watch" role="tabpanel" aria-labelledby="tab-watch">
     <div class="two">
       <form class="card stack" id="enrol">
         <div class="title" style="margin:0">Add someone to the watchlist</div>
@@ -943,7 +945,7 @@
   </section>
 
   <!-- ============ SAFETY EVENTS ============ -->
-  <section class="view" id="view-safety">
+  <section class="view" id="view-safety" role="tabpanel" aria-labelledby="tab-safety">
     <p class="lead">Falls, people lying still, bags left alone, restricted areas, covered cameras, tailgating, sudden crowd movement, very crowded zones and long queues. Found from body shape and movement only: <b>no faces, no names</b>. A person decides every alert; nothing is dispatched automatically.</p>
     <div class="two">
       <div class="stack"><h3>Open events</h3>
@@ -963,7 +965,7 @@
   </section>
 
   <!-- ============ QUEUES / QUIETEST PLACES ============ -->
-  <section class="view" id="view-venues">
+  <section class="view" id="view-venues" role="tabpanel" aria-labelledby="tab-venues">
     <p class="lead">Queues and crowds at toilets, bars and food stands, and the quietest place to send people to. This is advice for stewards and signage: <b>counts of people only</b>, nothing is sent to guests.</p>
     <div id="vwatch"></div>
     <div class="stack" id="venues"></div>
@@ -971,7 +973,7 @@
   </section>
 
   <!-- ============ FRIEND GROUPS ============ -->
-  <section class="view" id="view-groups">
+  <section class="view" id="view-groups" role="tabpanel" aria-labelledby="tab-groups">
     <p class="lead">Friends who arrive together can join a group. If one of them is reported missing and an operator <b>confirms</b> a camera sighting, the others get a message on their phone: the area and the time, never a photo.</p>
     <div class="two">
       <form class="card stack" id="groupform">
@@ -993,7 +995,7 @@
   </section>
 
   <!-- ============ LOG ============ -->
-  <section class="view" id="view-log">
+  <section class="view" id="view-log" role="tabpanel" aria-labelledby="tab-log">
     <p class="lead">Everything anyone did, newest first: who enrolled whom, who confirmed or dismissed an alert, who looked at a photo.</p>
     <div class="card" style="overflow:auto;padding:0"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody id="auditrows"></tbody></table></div>
   </section>
@@ -1056,12 +1058,16 @@ function strength(score) {
 function twoStep(btn, label, action) {
   let armed = false, timer;
   btn.onclick = async () => {
-    if (!armed) { armed = true; btn.textContent = 'Click again to confirm'; timer = setTimeout(() => { armed = false; btn.textContent = label; }, 3000); return; }
+    if (!armed) { armed = true; btn.textContent = 'Click again to confirm'; $('#sr-news').textContent = `${label}: press again to confirm.`; timer = setTimeout(() => { armed = false; btn.textContent = label; }, 3000); return; }
     clearTimeout(timer); armed = false; btn.textContent = label; await action();
   };
 }
 function previews(input, box) {
-  input.onchange = () => box.replaceChildren(...[...input.files].slice(0, 6).map((f) => el('img', { src: URL.createObjectURL(f), alt: 'selected photo' })));
+  input.onchange = () => box.replaceChildren(...[...input.files].slice(0, 6).map((f) => {
+    const img = el('img', { src: URL.createObjectURL(f), alt: 'selected photo' });
+    img.onload = () => URL.revokeObjectURL(img.src);   // the picture is decoded: free the file copy
+    return img;
+  }));
 }
 
 /* ---------- tabs ---------- */
@@ -1069,12 +1075,15 @@ let view = 'live';
 /* Browsers allow only 6 connections per site and every live camera keeps one open, so with 6 cameras no other page could load.
    Streams therefore run only while the Live monitor tab is showing. */
 function syncStreams() {
+  // also paused while the browser tab is in the background: nobody is watching, so no bandwidth or connections are used
+  const on = view === 'live' && !document.hidden;
   for (const im of $$('.cam img')) {
     const src = im.getAttribute('src');
-    if (view === 'live' && !src && im.dataset.src) im.setAttribute('src', im.dataset.src);
-    if (view !== 'live' && src) { im.dataset.src = src; im.removeAttribute('src'); }
+    if (on && !src && im.dataset.src) im.setAttribute('src', im.dataset.src);
+    if (!on && src) { im.dataset.src = src; im.removeAttribute('src'); }
   }
 }
+document.addEventListener('visibilitychange', syncStreams);
 function show(v) {
   view = v;
   syncStreams();
@@ -1083,6 +1092,15 @@ function show(v) {
   ({ cases: loadCases, find: loadVideos, watch: loadPersons, groups: loadGroups, safety: loadSafety, venues: loadVenues, log: loadAudit })[v]?.();
 }
 $$('nav.tabs button').forEach((b) => b.onclick = () => show(b.dataset.view));
+// keyboard: arrow keys move between tabs (the usual tablist behaviour), Home / End jump to the first / last
+$('nav.tabs').addEventListener('keydown', (ev) => {
+  const tabs = $$('nav.tabs button'), i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[ev.key];
+  if (j === undefined) return;
+  const t = tabs[(j + tabs.length) % tabs.length];
+  t.focus(); show(t.dataset.view); ev.preventDefault();
+});
 
 /* ---------- how it works ---------- */
 const how = $('#how');
@@ -1132,6 +1150,9 @@ async function loadCameras() {
   let cams;
   try { cams = await api('/api/cameras'); } catch (e) { camsBox.replaceChildren(el('div', { class: 'empty err' }, 'Cannot reach the server: ' + e.message)); tiles.clear(); return; }
   const att = await api('/api/attention').catch(() => []);
+  // a camera whose source failed for good gets a line, not a video tile (an empty stream would hold a connection open)
+  const broken = cams.filter((c) => c.status.startsWith('error'));
+  cams = cams.filter((c) => !c.status.startsWith('error'));
   const ids = new Set(cams.map((c) => c.id));
   for (const [id, t] of tiles) if (!ids.has(id)) { t.root.remove(); tiles.delete(id); if (maxed === id) maximize(null); }
   camsBox.querySelector('.empty')?.remove();
@@ -1157,6 +1178,10 @@ async function loadCameras() {
       close.onclick = () => maximize(null);
       const img = el('img', { 'data-src': `${STREAM_BASE}/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` });
       img.onclick = () => maximize(maxed === c.id ? null : c.id);
+      img.tabIndex = 0;
+      img.setAttribute('role', 'button');
+      img.title = 'Show this camera full screen (Enter)';
+      img.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { maximize(maxed === c.id ? null : c.id); ev.preventDefault(); } };
       const root = el('div', { class: 'cam' },
         el('div', { class: 'bar' }, dot, el('b', {}, c.id), watch, meta,
           el('span', { class: 'mute max-hint' }, '← → other cameras · Esc to close'), el('span', { class: 'tools' }, vis, rm, close)),
@@ -1174,7 +1199,9 @@ async function loadCameras() {
     t.watch.hidden = !a;
     if (a) { t.watch.className = 'watch ' + (a.level === 'high' ? 'high' : ''); t.watch.textContent = 'Heightened watch: ' + a.zones.join(', '); t.watch.title = 'A crowded zone on this camera: its security checks are running more often.'; }
   }
-  if (!cams.length) camsBox.append(el('div', { class: 'empty' }, el('b', {}, 'No cameras active'), 'Open “+ Add a camera source” above and click “Use demo gate video”.'));
+  camsBox.querySelector('.broken')?.remove();
+  if (broken.length) camsBox.append(el('div', { class: 'empty err broken' }, el('b', {}, 'Not working: '), broken.map((c) => `${c.id} (${c.status.replace(/^error:?\s*/, '')})`).join(', ')));
+  if (!cams.length && !broken.length) camsBox.append(el('div', { class: 'empty' }, el('b', {}, 'No cameras active'), 'Open “+ Add a camera source” above and click “Use demo gate video”.'));
   syncStreams();
 }
 $('#addcam').onsubmit = async (ev) => {
@@ -1236,7 +1263,14 @@ function alertCard(a) {
       el('button', { class: 'btn ok', type: 'button', onclick: () => review(a, 'confirm') }, 'Same person'),
       el('button', { class: 'btn no', type: 'button', onclick: () => review(a, 'dismiss') }, 'Not them')));
 }
+const MAX_KEPT = 500;   // a long shift: keep the newest cards in memory, not every alert since the page opened
+function trimAlerts() {
+  if (alertsMap.size <= MAX_KEPT) return;
+  const old = [...alertsMap.values()].sort((x, y) => x.ts - y.ts).slice(0, alertsMap.size - MAX_KEPT);
+  for (const a of old) { alertsMap.delete(a.id); cardCache.delete(a.id); held.delete(a.id); }
+}
 function renderAlerts() {
+  trimAlerts();
   const all = [...alertsMap.values()].filter((a) => !held.has(a.id)).sort((x, y) => y.ts - x.ts);
   const pending = all.filter(isPending), reviewed = all.filter((a) => !isPending(a));
   $('#n-pending').textContent = pending.length; $('#n-reviewed').textContent = reviewed.length; $('#n-all').textContent = all.length;
@@ -1283,6 +1317,7 @@ function onNewAlert(a) {
   if (alertsMap.has(a.id)) return;
   a._new = true; alertsMap.set(a.id, a);
   if (touching()) { held.add(a.id); updateNewBar(); } else renderAlerts();
+  $('#sr-news').textContent = `New alert: ${catLabel(a.category)}, possible match for ${a.name} on ${a.camera}.`;   // read once, not the whole list
   loadStats(); beep();
   toast(`${catLabel(a.category)}: possible match for ${a.name} on ${a.camera}`, a.category === 'suspect' ? 'bad' : 'warn', 8000);
   if ('Notification' in window && Notification.permission === 'granted' && document.hidden) new Notification('Possible match: ' + a.name, { body: `${catLabel(a.category)} · ${a.camera}` });
@@ -1353,9 +1388,13 @@ $('#searchform').onsubmit = async (ev) => {
   try {
     const { job } = await api('/api/search', { method: 'POST', body: new FormData(ev.target) });
     prog.hidden = false; prog.value = 0; msg.textContent = 'Scanning footage… you can keep using the console.';
+    const giveUp = Date.now() + 10 * 60 * 1000;   // stop asking after 10 minutes (the server may have restarted)
     for (;;) {
       await new Promise((r) => setTimeout(r, 1000));
-      const r = await api('/api/search/' + job); prog.value = r.progress; renderResults(r);
+      if (Date.now() > giveUp) { msg.textContent = 'Stopped waiting for this search. Start it again if you still need it.'; break; }
+      let r;
+      try { r = await api('/api/search/' + job); } catch (e) { msg.textContent = 'Lost the search: ' + e.message; break; }
+      prog.value = r.progress; renderResults(r);
       if (r.status !== 'running') { msg.textContent = r.status === 'error' ? 'Search failed: ' + r.error : 'Done.'; break; }
     }
   } catch (e) { msg.textContent = ''; toast(e.message, 'bad', 7000); }
@@ -1364,7 +1403,8 @@ $('#searchform').onsubmit = async (ev) => {
 
 /* ---------- watchlist ---------- */
 previews($('#enrolfiles'), $('#enrol-prev'));
-const FESTIVAL = 'Beach, Please!';
+let FESTIVAL = 'Festival';   // replaced by the server's HS_FESTIVAL (see /api/health)
+api('/api/health').then((h) => { if (h.festival) FESTIVAL = h.festival; }).catch(() => {});
 async function loadPersons() {
   const box = $('#persons');
   try {
@@ -1404,7 +1444,7 @@ const groupOf = (e) => GROUP[e.type] || 'security';
 const GROUP_WORDS = { medical: 'Medical', security: 'Security', crowd: 'Crowd' };
 let evFilter = 'all';
 $$('.evfilters button').forEach((b) => b.onclick = () => { evFilter = b.dataset.g; $$('.evfilters button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); loadSafety(); });
-let me = { role: 'admin', can: [], false_alarm_reasons: [] };
+let me = { role: 'admin', can: [], false_alarm_reasons: [] }, meLoaded = false;
 function eventCard(e) {
   const can = (p) => me.can.includes(p);
   const act = async (a, body = {}) => {
@@ -1439,9 +1479,18 @@ function eventGroup(list) {
     ...rest.map((e) => el('div', { class: 'mono mute' }, `${clock(e.ts_alert)}, ${ago(e.ts_alert)} · ${Math.round((e.confidence || 0) * 100)}% sure`)), all));
   return card;
 }
+// one error toast per outage, not one every 3 seconds
+const outage = new Set();
+function failed(what, e) { if (!outage.has(what)) { outage.add(what); toast(e.message, 'bad'); } }
+function recovered(what) { outage.delete(what); }
+let safetyDirty = false;
+$('#events').addEventListener('focusout', () => { if (safetyDirty) setTimeout(loadSafety, 0); });
+const choosingIn = (box) => box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT';
 async function loadSafety() {
+  // an operator is choosing a false-alarm reason: rebuilding the list would close the menu mid-choice
+  if (choosingIn($('#events'))) { safetyDirty = true; return; }
   try {
-    me = await api('/api/me');
+    if (!meLoaded) { me = await api('/api/me'); meLoaded = true; }   // the role does not change while the page is open
     const [evs, health, dens] = await Promise.all([api('/api/events?status=open'), api('/api/camera-health'), api('/api/density')]);
     $('#density').replaceChildren(...(dens.length ? dens.map((d) => el('div', { class: 'dz ' + d.status },
       el('div', {}, el('b', { style: 'color:#fff' }, d.zone), el('span', { class: 'mute' }, ` · ${d.zone_type || 'zone'} on ${d.camera}`)),
@@ -1453,11 +1502,14 @@ async function loadSafety() {
       d.assumed ? el('div', { class: 'mute' }, 'Demo floor size: assumed, not measured on site.') : ''))
       : [el('div', { class: 'mute' }, 'No zones on the running cameras (see configs/zones.yaml)')]));
     const groups = new Map(); for (const e of evs.filter((x) => evFilter === 'all' || groupOf(x) === evFilter)) { const k = e.camera_id + '|' + e.type; (groups.get(k) || groups.set(k, []).get(k)).push(e); }
+    if (choosingIn($('#events'))) { safetyDirty = true; return; }
+    safetyDirty = false;
     $('#events').replaceChildren(...(groups.size ? [...groups.values()].map(eventGroup) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls, left bags, restricted areas, covered cameras and crowd surges appear here.')]));
     $('#health').replaceChildren(...(health.length ? health.map((h) => el('div', { class: 'hcam' + (h.offline ? ' off' : '') }, el('b', {}, h.id), el('span', {}, h.offline ? 'OFFLINE' : `${h.fps} fps · ${h.latency_ms} ms`), el('span', { class: 'mute' }, `reconnects ${h.reconnects}`))) : [el('div', { class: 'mute' }, 'No cameras running')]));
     $('#roleline').textContent = `You are signed in as: ${me.role}`;
     $('#simevt').hidden = !me.can.includes('configure');
-  } catch (e) { toast(e.message, 'bad'); }
+    recovered('safety');
+  } catch (e) { failed('safety', e); }
 }
 $('#simevt').onclick = async () => { try { await api('/api/events/simulate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); loadSafety(); } catch (e) { toast(e.message, 'bad'); } };
 
@@ -1469,10 +1521,11 @@ async function loadVenues() {
     $('#venues').replaceChildren(...(vs.length ? vs.map((g) => el('div', { class: 'card stack' },
       el('h3', { style: 'text-transform:capitalize' }, g.type),
       g.suggestion ? el('div', { class: 'vtip' }, g.suggestion) : '',
-      ...g.places.map((p) => { const bar = el('div', { class: 'vbar' }, el('i', { style: `width:${Math.min(100, Math.round(100 * p.count / p.capacity))}%` }));
+      ...g.places.map((p) => { const bar = el('div', { class: 'vbar' }, el('i', { style: `width:${p.capacity > 0 ? Math.min(100, Math.round(100 * p.count / p.capacity)) : 100}%` }));
         return el('div', { class: 'vrow ' + p.level }, el('b', {}, p.zone), bar, el('span', { class: 'mono' }, `${p.count} / ${p.capacity}`), el('span', { class: 'vlevel' }, p.level)); })))
       : [el('div', { class: 'empty' }, el('b', {}, 'No queue zones reporting'), 'Zones of type toilets, bar or food on a running camera appear here (see configs/zones.yaml).')]));
-  } catch (e) { toast(e.message, 'bad'); }
+    recovered('venues');
+  } catch (e) { failed('venues', e); }
 }
 
 /* ---------- friend groups ---------- */
@@ -1541,10 +1594,12 @@ async function loadAudit() {
 }
 
 /* ---------- boot ---------- */
+// one request at a time per poller: on a slow network a tick is skipped instead of piling up overlapping requests
+function poll(fn, ms) { let running = false; return setInterval(async () => { if (running) return; running = true; try { await fn(); } finally { running = false; } }, ms); }
 loadStats(); loadCameras(); loadAlerts(); connectWS();
-setInterval(loadStats, 3000); setInterval(loadCameras, 5000);
-setInterval(() => { if (view === 'cases') loadCases(); if (view === 'groups') loadGroups(); }, 10000);
-setInterval(() => { if (view === 'safety') loadSafety(); if (view === 'venues') loadVenues(); }, 3000);
+poll(loadStats, 3000); poll(loadCameras, 5000);
+poll(async () => { if (view === 'cases') await loadCases(); if (view === 'groups') await loadGroups(); }, 10000);
+poll(async () => { if (view === 'safety') await loadSafety(); if (view === 'venues') await loadVenues(); }, 3000);
 </script>
 </body>
 </html>

@@ -144,6 +144,9 @@ Settings are environment variables (the project's code name was *Hackstage*, hen
 | `HS_TOKEN_VIEWER` / `_OPERATOR` / `_ADMIN` | none | Access tokens per role; with none set, everyone is admin (demo only) |
 | `HS_ALERT_T` / `HS_REVIEW_T` | `0.50` / `0.38` | Face match thresholds (strong / weak) |
 | `HS_RETENTION_H` | `24` | Hours before alert snapshots are deleted |
+| `HS_EVENT_RETENTION_H` / `HS_LOG_RETENTION_H` / `HS_AUDIT_RETENTION_H` | `72` / `72` / `720` | Hours before safety events (and their files), phone and friend notifications, and the audit log are deleted |
+| `HS_FESTIVAL` | `Beach, Please!` | Festival name on the console and the friends' phone page |
+| `HS_BIND` | `127.0.0.1` | Docker Compose only: the address the port is published on (`0.0.0.0` for the network, set tokens first) |
 | `HS_NIGHT_CAMS` / `HS_SMOKE_CAMS` | none | Cameras that start in night or smoke picture mode |
 | `HS_STREAM_FPS` | `15` | Frames per second sent to each browser tile |
 | `HS_DISPATCH_WEBHOOK` | none | Text-only webhook for dispatched events |
@@ -198,7 +201,7 @@ The video never waits for analysis: face matching and the watchers run on their 
 | `app/api.py` · `app/db.py` | FastAPI + WebSocket API, SQLite |
 | `static/` | Operator dashboard, phone pages, report page |
 | `scripts/` | Start script, benchmarks, evaluation, data tools |
-| `tests/` | 160 tests: face, analytics, API, devices |
+| `tests/` | Tests: face, analytics, API, stability, devices |
 
 ## 📊 Honest status
 
@@ -216,7 +219,7 @@ Head blurring in snapshots can miss a person (a crowd snapshot showed one unblur
 ## 🧪 Development
 
 ```bash
-.venv/bin/python -m pytest tests -q         # 159 pass; 1 skips unless a real VAPID push key is set
+.venv/bin/python -m pytest tests -q         # all pass; 1 skips unless a real VAPID push key is set
 python scripts/bench_devices.py              # per-model speed on each device
 HS_WATCHLIST=data/chokepoint/watchlist .venv/bin/python scripts/run_offline.py data/video/chokepoint_P1E_S1_C1.mp4   # score face matching against ground truth
 ```
@@ -228,6 +231,7 @@ On pull requests it also builds the CPU and Intel images, starts the CPU one, an
 
 | Document | Contents |
 |---|---|
+| [docs/STATUS.md](docs/STATUS.md) | What works today and the known gaps |
 | [docs/SETUP.md](docs/SETUP.md) | Docker, Kubernetes, plain Python, GPUs, phones and the public address |
 | [DEMO.md](DEMO.md) | The 4-minute demo script |
 | [docs/PITCH.md](docs/PITCH.md) | The pitch |
@@ -244,6 +248,6 @@ Demo footage: the [ChokePoint dataset](https://zenodo.org/records/815657) (CC BY
 
 ## 📄 License
 
-No licence has been chosen for the code yet, so all rights are reserved by the authors for now. The bundled demo data and
+The code is licensed under the [Apache License 2.0](LICENSE). The bundled demo data and
 face models have their own **non-commercial** terms (see [docs/LICENCES.md](docs/LICENCES.md)); the published images include the
 demo data, so the same terms apply to them.

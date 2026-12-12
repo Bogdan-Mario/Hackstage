@@ -30,3 +30,16 @@ data/lfw
 data/demo
 data/bags
 data/panic
+# evaluation data and developer tools: the running app never reads these
+data/chokepoint/gt
+data/video/*.truth.json
+scripts/eval_*
+scripts/bench_*
+scripts/build_chokepoint_demo.py
+scripts/fetch_demo_data.py
+scripts/fetch_lfw.py
+scripts/make_synthetic_feed.py
+scripts/make_tamper_demo.py
+scripts/make_id_cards.py
+scripts/run_bags.py
+scripts/run_falls.py

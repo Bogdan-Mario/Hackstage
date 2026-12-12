@@ -1,36 +1,55 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#120e16">
+<link rel="icon" href="/static/vali-logo.svg" type="image/svg+xml">
 <title>V.A.L.I. – Queues and quietest places (staff)</title>
 <style>
-  body{margin:0;font:16px system-ui,sans-serif;background:#f4efe6;color:#12283a}
-  header{background:#12283a;color:#fff;padding:14px 20px}header h1{margin:0;font-size:20px}header p{margin:4px 0 0;opacity:.8;font-size:14px}
+  :root { --bg:#120e16; --s1:#1a1520; --s2:#231c2b; --line:#2f2639; --text:#ece8ef; --mute:#9b90a6; --em:#2e8663; --bad:#c0485c; --warn:#c28d2c; }
+  body{margin:0;font:16px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  header{background:var(--s1);border-bottom:2px solid var(--em);padding:14px 20px}header h1{margin:0;font-size:20px}header p{margin:4px 0 0;color:var(--mute);font-size:14px}
   main{padding:20px;max-width:900px;margin:auto}
   h2{margin:24px 0 8px;font-size:18px;text-transform:capitalize}
-  .tip{background:#fff3cd;border-left:5px solid #e0a800;padding:10px 14px;margin:8px 0;font-weight:600}
-  .watch{background:#fde2e2;border-left:5px solid #c0392b;padding:10px 14px;margin:8px 0}
-  .row{display:flex;align-items:center;gap:12px;background:#fff;padding:10px 14px;margin:6px 0;border-radius:6px}
+  .tip{background:rgba(194,141,44,.14);border-left:5px solid var(--warn);padding:10px 14px;margin:8px 0;font-weight:600;border-radius:6px}
+  .watch{background:rgba(192,72,92,.14);border-left:5px solid var(--bad);padding:10px 14px;margin:8px 0;border-radius:6px}
+  .err{background:#3a1d24;border:1px solid var(--bad);color:#f1c6cd;padding:10px 14px;border-radius:6px;margin:8px 0}
+  .row{display:flex;align-items:center;gap:12px;background:var(--s1);border:1px solid var(--line);padding:10px 14px;margin:6px 0;border-radius:8px}
   .row b{flex:1}.pill{padding:3px 12px;border-radius:99px;font-weight:700;font-size:14px;color:#fff}
-  .quiet{background:#2e8b57}.busy{background:#e0a800}.full{background:#c0392b}
-  .bar{flex:2;height:10px;background:#e6e1d6;border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:#12283a}
-  small{color:#5b6b78}
+  .quiet{background:#2e8663}.busy{background:#a8781f}.full{background:var(--bad)}
+  .bar{flex:2;height:10px;background:var(--s2);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:#86cfaa}
+  small{color:var(--mute)}
 </style></head><body>
 <header><h1>Queues and quietest places</h1><p>Staff only. Counts of people, no faces. Suggestions are for stewards and signage, nothing is sent to guests.</p></header>
-<main><div id="watch"></div><div id="venues"><small>Loading…</small></div>
+<main><div id="status" role="status"></div><div id="watch"></div><div id="venues"><small>Loading…</small></div>
 <p><small>Zones named “demo” reuse the demo footage and are only examples.</small></p></main>
 <script>
 const $ = (s) => document.querySelector(s);
 const tx = (t) => document.createTextNode(t);
 function el(tag, cls, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; kids.forEach((k) => e.append(typeof k === 'string' ? tx(k) : k)); return e; }
+// the same access token the console stores (Settings in the console)
+const headers = { 'x-token': localStorage.getItem('hs_token') || '' };
+async function getJSON(url) {
+  const r = await fetch(url, { headers });
+  if (r.status === 401 || r.status === 403) throw new Error('Not allowed: enter the access token in the console settings, then reload.');
+  if (!r.ok) throw new Error(`The server answered ${r.status} for ${url}.`);
+  return r.json();
+}
+const share = (p) => (p.capacity > 0 ? Math.min(100, 100 * p.count / p.capacity) : 100);
+let busy = false;
 async function tick() {
+  if (busy) return;   // a slow answer must not stack up requests
+  busy = true;
   try {
-    const [v, a] = await Promise.all([fetch('/api/venues').then((r) => r.json()), fetch('/api/attention').then((r) => r.json())]);
-    $('#watch').replaceChildren(...a.map((x) => el('div', 'watch', `Heightened watch on ${x.camera}: ${x.zones.join(', ')} (${x.level}). Its security checks run more often.`)));
+    const [v, a] = await Promise.all([getJSON('/api/venues'), getJSON('/api/attention')]);
+    $('#status').replaceChildren();
+    $('#watch').replaceChildren(...a.map((x) => el('div', 'watch', `Heightened watch on ${x.camera}: ${(x.zones || []).join(', ')} (${x.level}). Its security checks run more often.`)));
     $('#venues').replaceChildren(...(v.length ? v.flatMap((g) => [
       el('h2', '', g.type), ...(g.suggestion ? [el('div', 'tip', g.suggestion)] : []),
-      ...g.places.map((p) => { const bar = el('div', 'bar'), i = el('i'); i.style.width = Math.min(100, 100 * p.count / p.capacity) + '%'; bar.append(i);
+      ...g.places.map((p) => { const bar = el('div', 'bar'), i = el('i'); i.style.width = share(p) + '%'; bar.append(i);
         return el('div', 'row', el('b', '', p.zone), bar, el('span', '', `${p.count} / ${p.capacity}`), el('span', 'pill ' + p.level, p.level)); }),
     ]) : [el('small', '', 'No service zones reporting yet.')]));
-  } catch (e) { $('#venues').replaceChildren(el('small', '', 'Cannot reach the server.')); }
+  } catch (e) {
+    $('#status').replaceChildren(el('div', 'err', e instanceof TypeError ? 'Cannot reach the server. Retrying…' : e.message));
+  } finally { busy = false; }
 }
 tick(); setInterval(tick, 3000);
 </script></body></html>
