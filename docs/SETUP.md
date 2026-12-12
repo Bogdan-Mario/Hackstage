@@ -1,7 +1,9 @@
 # Running Hackstage on another PC
 
 Start with the checklist below, then pick A (Docker), B (Kubernetes) or C (plain Python). Section C is the one that has been
-run end to end on the team's Windows PC; A and B are written and syntax-checked but have not been run with the security watchers.
+run end to end on the team's Windows PC; A has been run end to end with Podman on Linux (via `scripts/start.sh docker`); B is written and syntax-checked but has not been run.
+
+**Shortcut:** `scripts/start.sh python` (C) or `scripts/start.sh docker` (A) does the steps below for you; `scripts/start.sh --help` lists the options.
 
 ## What the full demo needs (checklist)
 
@@ -53,7 +55,7 @@ Use a **fresh `HS_DB` for each run** (old alerts pile up otherwise). To start fr
 Tokens (`HS_TOKEN_VIEWER/OPERATOR/ADMIN`) are never stored in files; with none set, everyone is admin (demo only).
 
 **Known gaps (be honest with the judges):** bag detection misses small or overhead bags; panic thresholds were tuned on the UMN clips; intrusion and tailgating have only been tried on ChokePoint doorway footage;
-the density floor size is an assumption; the Docker/Kubernetes files have never been run (no image build, no cluster); there are no stored face-blurred video clips yet, only blurred snapshots.
+the density floor size is an assumption; the Docker image and compose file have been run with Podman on Linux, but no Kubernetes cluster run yet; there are no stored face-blurred video clips yet, only blurred snapshots.
 
 ## A. Docker (CPU, no Python install needed)
 The demo data is committed in the repo, so the image is built from the committed files (not from your working folder, which may hold old databases):
@@ -83,7 +85,7 @@ Tokens and the dispatch webhook go in a Secret, never in a file: `kubectl -n hac
 Reset: `kubectl delete ns hackstage` (also removes the volumes). It needs about 2 CPU cores and 3 GB RAM free; one replica only (SQLite, in-memory camera state).
 The pod runs as a non-root user with no extra privileges and a network policy that only admits the same namespace and an nginx ingress. For a GPU node you would need an NVIDIA
 base image and the `nvidia.com/gpu` resource: not done, the Kubernetes setup is CPU only.
-**Status:** the manifests parse and the seeding script is tested, but the image build and a cluster run have not been done yet (Docker Desktop was not running when this was written).
+**Status:** the manifests parse and the image builds and runs (tested with Podman), but a cluster run has not been done yet.
 
 ## C. No Docker
 ```
