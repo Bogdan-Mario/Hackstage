@@ -1,5 +1,7 @@
 # UI to-do: what the dashboard (`static/index.html`) still needs
 
+> **Status:** sections 1 to 4 are now DONE in the dashboard (category tags and filter chips on Safety events, the heightened-watch badge on camera tiles, a Queues tab, zone types on the density cards, and presets for the demo clips that ship with the repo). Section 5 is still open. Kept below as a record of what the API provides.
+
 The backend already sends everything below; the page just does not use it yet. Nothing here needs a backend change.
 Try it live: start the demo (see `docs/SETUP.md`), open the **Safety events** tab, and use the simulate button or wait for the demo cameras.
 

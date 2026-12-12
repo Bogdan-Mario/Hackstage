@@ -658,6 +658,32 @@
   .dz.red { border-left-color: var(--bad); }
   .dz.uncalibrated { border-left-color: var(--mute); }
   .dz .big { font-size: 26px; font-weight: 700; font-family: var(--mono); color: #fff; }
+  /* event category tags, heightened-watch badge, queues tab */
+  #view-safety .two > .stack.stack:last-child { grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); }
+  #density { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+  #density .dz { margin-bottom: 0; }
+  #density > .mute { grid-column: 1 / -1; }
+  .tag { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; padding: 1px 8px; margin-right: 8px; vertical-align: 2px; border-radius: 999px; border: 1px solid var(--line-hi); color: var(--mute); }
+  .tag.medical { color: #e0828d; background: rgba(196, 59, 75, 0.14); border-color: rgba(196, 59, 75, 0.45); }
+  .tag.security { color: #d9a74a; background: rgba(194, 141, 44, 0.14); border-color: rgba(194, 141, 44, 0.45); }
+  .tag.crowd { color: var(--em-text); background: var(--em-tint); border-color: var(--em-border); }
+  .evfilters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .cam .watch { font-size: 11px; font-weight: 700; letter-spacing: 0.3px; padding: 2px 9px; border-radius: 999px; color: #d9a74a; background: rgba(194, 141, 44, 0.16); border: 1px solid rgba(194, 141, 44, 0.5); }
+  .cam .watch.high { color: #e0828d; background: rgba(196, 59, 75, 0.16); border-color: rgba(196, 59, 75, 0.55); }
+  .cam .watch[hidden] { display: none; }
+  .vtip { background: rgba(194, 141, 44, 0.12); border: 1px solid rgba(194, 141, 44, 0.45); border-left-width: 4px; border-radius: var(--r-sm); padding: 10px 14px; margin-bottom: 8px; font-weight: 600; color: #e6c27a; }
+  .vwatch { background: rgba(196, 59, 75, 0.12); border: 1px solid rgba(196, 59, 75, 0.45); border-left-width: 4px; border-radius: var(--r-sm); padding: 10px 14px; margin-bottom: 8px; color: #e0828d; }
+  .vrow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 2fr) auto auto; gap: 14px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .vrow:last-child { border-bottom: 0; }
+  .vrow b { color: #fff; }
+  .vbar { height: 8px; border-radius: 4px; background: var(--s3); overflow: hidden; }
+  .vbar i { display: block; height: 100%; background: var(--em-border); }
+  .vrow.busy .vbar i { background: var(--warn); }
+  .vrow.full .vbar i { background: var(--bad); }
+  .vlevel { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line-hi); }
+  .vrow.quiet .vlevel { color: var(--em-text); border-color: var(--em-border); background: var(--em-tint); }
+  .vrow.busy .vlevel { color: #d9a74a; border-color: rgba(194, 141, 44, 0.5); background: rgba(194, 141, 44, 0.14); }
+  .vrow.full .vlevel { color: #e0828d; border-color: rgba(196, 59, 75, 0.55); background: rgba(196, 59, 75, 0.14); }
 
   /* ---------- Friend Groups & Tables ---------- */
   a.btn { text-decoration: none; display: inline-block; }
@@ -794,6 +820,7 @@
   <button role="tab" data-view="watch" aria-selected="false">Watchlist</button>
   <button role="tab" data-view="groups" aria-selected="false">Friend groups</button>
   <button role="tab" data-view="safety" aria-selected="false">Safety events</button>
+  <button role="tab" data-view="venues" aria-selected="false">Queues</button>
   <button role="tab" data-view="log" aria-selected="false">Activity log</button>
 </nav>
 
@@ -822,6 +849,9 @@
           <div class="presets">
             <button class="btn small" type="button" data-src="0" data-name="webcam">Use my webcam</button>
             <button class="btn small" type="button" data-src="data/video/synthetic_gate.mp4" data-name="demo-gate">Use demo gate video</button>
+            <button class="btn small" type="button" data-src="data/video/fall_reel.mp4" data-name="room-1">Use fall demo clip</button>
+            <button class="btn small" type="button" data-src="data/video/chokepoint_crowd_P2E_S5_C1.mp4" data-name="door-crowd">Use doorway and crowd clip</button>
+            <button class="btn small" type="button" data-src="data/video/tamper_demo.mp4" data-name="tamper-1">Use camera-tamper clip</button>
           </div>
         </details>
         <div class="cams" id="cams"></div>
@@ -895,9 +925,15 @@
 
   <!-- ============ SAFETY EVENTS ============ -->
   <section class="view" id="view-safety">
-    <p class="lead">Falls, people lying still, bags left alone, restricted areas, covered cameras, tailgating and sudden crowd movement. Found from body shape and movement only: <b>no faces, no names</b>. A person decides every alert; nothing is dispatched automatically.</p>
+    <p class="lead">Falls, people lying still, bags left alone, restricted areas, covered cameras, tailgating, sudden crowd movement, very crowded zones and long queues. Found from body shape and movement only: <b>no faces, no names</b>. A person decides every alert; nothing is dispatched automatically.</p>
     <div class="two">
-      <div class="stack"><h3>Open events</h3><div id="events" class="stack"></div>
+      <div class="stack"><h3>Open events</h3>
+        <div class="evfilters" role="group" aria-label="Filter events">
+          <button class="btn small" data-g="all" aria-pressed="true" type="button">All</button>
+          <button class="btn small" data-g="medical" aria-pressed="false" type="button">Medical</button>
+          <button class="btn small" data-g="security" aria-pressed="false" type="button">Security</button>
+          <button class="btn small" data-g="crowd" aria-pressed="false" type="button">Crowd and queues</button>
+        </div><div id="events" class="stack"></div>
         <button class="btn small primary" id="simevt" type="button" hidden>Add a simulated event (demo)</button></div>
       <div class="stack">
         <div class="card stack"><h3>Crowd density</h3><div id="density"></div></div>
@@ -905,6 +941,14 @@
           <p class="mute" id="roleline"></p></div>
       </div>
     </div>
+  </section>
+
+  <!-- ============ QUEUES / QUIETEST PLACES ============ -->
+  <section class="view" id="view-venues">
+    <p class="lead">Queues and crowds at toilets, bars and food stands, and the quietest place to send people to. This is advice for stewards and signage: <b>counts of people only</b>, nothing is sent to guests.</p>
+    <div id="vwatch"></div>
+    <div class="stack" id="venues"></div>
+    <p class="mute">Zones named “demo” reuse demo footage and are only examples. Queue limits are set in <code>configs/analytics.yaml</code> and need the venue managers' numbers.</p>
   </section>
 
   <!-- ============ FRIEND GROUPS ============ -->
@@ -1017,7 +1061,7 @@ function show(v) {
   syncStreams();
   for (const b of $$('nav.tabs button')) b.setAttribute('aria-selected', String(b.dataset.view === v));
   for (const s of $$('.view')) s.classList.toggle('on', s.id === 'view-' + v);
-  ({ cases: loadCases, find: loadVideos, watch: loadPersons, groups: loadGroups, safety: loadSafety, log: loadAudit })[v]?.();
+  ({ cases: loadCases, find: loadVideos, watch: loadPersons, groups: loadGroups, safety: loadSafety, venues: loadVenues, log: loadAudit })[v]?.();
 }
 $$('nav.tabs button').forEach((b) => b.onclick = () => show(b.dataset.view));
 
@@ -1047,26 +1091,30 @@ const camsBox = $('#cams');
 async function loadCameras() {
   let cams;
   try { cams = await api('/api/cameras'); } catch (e) { camsBox.replaceChildren(el('div', { class: 'empty err' }, 'Cannot reach the server: ' + e.message)); tiles.clear(); return; }
+  const att = await api('/api/attention').catch(() => []);
   const ids = new Set(cams.map((c) => c.id));
   for (const [id, t] of tiles) if (!ids.has(id)) { t.root.remove(); tiles.delete(id); }
   camsBox.querySelector('.empty')?.remove();
   for (const c of cams) {
     let t = tiles.get(c.id);
     if (!t) {
-      const dot = el('span', { class: 'dot' }), meta = el('span', { class: 'mute mono' });
+      const dot = el('span', { class: 'dot' }), meta = el('span', { class: 'mute mono' }), watch = el('span', { class: 'watch', hidden: true });
       const rm = el('button', { class: 'btn small danger', type: 'button' }, 'Remove');
       twoStep(rm, 'Remove', async () => { try { await api('/api/cameras/' + enc(c.id), { method: 'DELETE' }); toast(`Camera ${c.id} removed`, 'ok'); loadCameras(); loadStats(); } catch (e) { toast(e.message, 'bad'); } });
       const root = el('div', { class: 'cam' },
-        el('div', { class: 'bar' }, dot, el('b', {}, c.id), meta, rm),
+        el('div', { class: 'bar' }, dot, el('b', {}, c.id), watch, meta, rm),
         el('img', { 'data-src': `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` }),
         el('div', { class: 'legend' },
           el('span', {}, el('i', { class: 'sw', style: 'background:#3a9a72' }), 'Face seen, not on watchlist (not saved)'),
           el('span', {}, el('i', { class: 'sw', style: 'background:#c28d2c' }), 'Missing person match'),
           el('span', {}, el('i', { class: 'sw', style: 'background:#c43b4b' }), 'Person of interest match')));
-      camsBox.append(root); t = { root, dot, meta }; tiles.set(c.id, t);
+      camsBox.append(root); t = { root, dot, meta, watch }; tiles.set(c.id, t);
     }
     t.dot.className = 'dot ' + (c.status === 'running' ? 'ok' : 'bad');
     t.meta.textContent = c.status === 'running' ? `${c.fps || '…'} fps` : c.status;
+    const a = att.find((x) => x.camera === c.id);       // heightened watch: a crowded zone here makes its security checks run more often
+    t.watch.hidden = !a;
+    if (a) { t.watch.className = 'watch ' + (a.level === 'high' ? 'high' : ''); t.watch.textContent = 'Heightened watch: ' + a.zones.join(', '); t.watch.title = 'A crowded zone on this camera: its security checks are running more often.'; }
   }
   if (!cams.length) camsBox.append(el('div', { class: 'empty' }, el('b', {}, 'No cameras active'), 'Open “+ Add a camera source” above and click “Use demo gate video”.'));
   syncStreams();
@@ -1287,6 +1335,11 @@ $('#enrol').onsubmit = async (ev) => {
 /* ---------- safety events ---------- */
 const STATUS_WORDS = { new: 'Waiting for you', acknowledged: 'Seen, not yet sent', dispatched: 'Help sent', resolved: 'Resolved', false_alarm: 'False alarm', auto_cleared: 'Cleared by itself' };
 const EVT = { person_down_still: 'Person down and not moving', possible_fall: 'Possible fall' };
+const GROUP = { person_down_still: 'medical', possible_fall: 'medical', crowd_panic: 'crowd', crowd_density_high: 'crowd', queue_overload: 'crowd' };   // everything else is security
+const groupOf = (e) => GROUP[e.type] || 'security';
+const GROUP_WORDS = { medical: 'Medical', security: 'Security', crowd: 'Crowd' };
+let evFilter = 'all';
+$$('.evfilters button').forEach((b) => b.onclick = () => { evFilter = b.dataset.g; $$('.evfilters button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); loadSafety(); });
 let me = { role: 'admin', can: [], false_alarm_reasons: [] };
 function eventCard(e) {
   const can = (p) => me.can.includes(p);
@@ -1299,7 +1352,7 @@ function eventCard(e) {
   reasons.onchange = () => { if (reasons.value) act('false_alarm', { reason: reasons.value }); };
   const snap = e.snapshot ? el('img', { src: `/api/events/${enc(e.id)}/snapshot.jpg?${q()}`, alt: 'blurred snapshot', style: 'max-width:100%;border-radius:4px' }) : '';
   return el('div', { class: 'card evt ' + e.status },
-    el('h4', {}, e.title || EVT[e.type] || e.type), e.meaning ? el('p', { class: 'mute', style: 'margin:0 0 6px;font-size:13px' }, e.meaning) : '',
+    el('h4', {}, el('span', { class: 'tag ' + groupOf(e) }, GROUP_WORDS[groupOf(e)]), e.title || EVT[e.type] || e.type), e.meaning ? el('p', { class: 'mute', style: 'margin:0 0 6px;font-size:13px' }, e.meaning) : '',
     el('dl', { class: 'facts' }, el('dt', {}, 'Where'), el('dd', {}, e.zone && e.zone !== e.camera_id ? `${e.zone} (${e.camera_id})` : e.camera_id),
       el('dt', {}, 'When'), el('dd', {}, `${clock(e.ts_alert)}, ${ago(e.ts_alert)}`),
       el('dt', {}, 'Sure'), el('dd', {}, `${Math.round((e.confidence || 0) * 100)}%`),
@@ -1327,7 +1380,7 @@ async function loadSafety() {
     me = await api('/api/me');
     const [evs, health, dens] = await Promise.all([api('/api/events?status=open'), api('/api/camera-health'), api('/api/density')]);
     $('#density').replaceChildren(...(dens.length ? dens.map((d) => el('div', { class: 'dz ' + d.status },
-      el('div', {}, el('b', { style: 'color:#fff' }, d.zone), el('span', { class: 'mute' }, ` on ${d.camera}`)),
+      el('div', {}, el('b', { style: 'color:#fff' }, d.zone), el('span', { class: 'mute' }, ` · ${d.zone_type || 'zone'} on ${d.camera}`)),
       el('div', {}, el('span', { class: 'big' }, String(d.count)), ' people in the zone'),
       el('dl', { class: 'facts' },
         el('dt', {}, 'Crowding'), el('dd', {}, d.density_per_m2 != null ? `${d.density_per_m2} people per m² (${d.area_m2} m² zone)` : 'not calibrated: count only'),
@@ -1335,14 +1388,28 @@ async function loadSafety() {
         el('dt', {}, 'Trend'), el('dd', {}, `${d.trend_per_min > 0 ? '+' : ''}${d.trend_per_min} people per minute`)),
       d.assumed ? el('div', { class: 'mute' }, 'Demo floor size: assumed, not measured on site.') : ''))
       : [el('div', { class: 'mute' }, 'No zones on the running cameras (see configs/zones.yaml)')]));
-    const groups = new Map(); for (const e of evs) { const k = e.camera_id + '|' + e.type; (groups.get(k) || groups.set(k, []).get(k)).push(e); }
-    $('#events').replaceChildren(...(evs.length ? [...groups.values()].map(eventGroup) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls, left bags, restricted areas, covered cameras and crowd surges appear here.')]));
+    const groups = new Map(); for (const e of evs.filter((x) => evFilter === 'all' || groupOf(x) === evFilter)) { const k = e.camera_id + '|' + e.type; (groups.get(k) || groups.set(k, []).get(k)).push(e); }
+    $('#events').replaceChildren(...(groups.size ? [...groups.values()].map(eventGroup) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls, left bags, restricted areas, covered cameras and crowd surges appear here.')]));
     $('#health').replaceChildren(...(health.length ? health.map((h) => el('div', { class: 'hcam' + (h.offline ? ' off' : '') }, el('b', {}, h.id), el('span', {}, h.offline ? 'OFFLINE' : `${h.fps} fps · ${h.latency_ms} ms`), el('span', { class: 'mute' }, `reconnects ${h.reconnects}`))) : [el('div', { class: 'mute' }, 'No cameras running')]));
     $('#roleline').textContent = `You are signed in as: ${me.role}`;
     $('#simevt').hidden = !me.can.includes('configure');
   } catch (e) { toast(e.message, 'bad'); }
 }
 $('#simevt').onclick = async () => { try { await api('/api/events/simulate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); loadSafety(); } catch (e) { toast(e.message, 'bad'); } };
+
+/* ---------- queues and quietest places ---------- */
+async function loadVenues() {
+  try {
+    const [vs, att] = await Promise.all([api('/api/venues'), api('/api/attention')]);
+    $('#vwatch').replaceChildren(...att.map((a) => el('div', { class: 'vwatch' }, `Heightened watch on ${a.camera}: ${a.zones.join(', ')}. Its security checks are running more often.`)));
+    $('#venues').replaceChildren(...(vs.length ? vs.map((g) => el('div', { class: 'card stack' },
+      el('h3', { style: 'text-transform:capitalize' }, g.type),
+      g.suggestion ? el('div', { class: 'vtip' }, g.suggestion) : '',
+      ...g.places.map((p) => { const bar = el('div', { class: 'vbar' }, el('i', { style: `width:${Math.min(100, Math.round(100 * p.count / p.capacity))}%` }));
+        return el('div', { class: 'vrow ' + p.level }, el('b', {}, p.zone), bar, el('span', { class: 'mono' }, `${p.count} / ${p.capacity}`), el('span', { class: 'vlevel' }, p.level)); })))
+      : [el('div', { class: 'empty' }, el('b', {}, 'No queue zones reporting'), 'Zones of type toilets, bar or food on a running camera appear here (see configs/zones.yaml).')]));
+  } catch (e) { toast(e.message, 'bad'); }
+}
 
 /* ---------- friend groups ---------- */
 let watchChoices = [];
@@ -1413,7 +1480,7 @@ async function loadAudit() {
 loadStats(); loadCameras(); loadAlerts(); connectWS();
 setInterval(loadStats, 3000); setInterval(loadCameras, 5000);
 setInterval(() => { if (view === 'cases') loadCases(); if (view === 'groups') loadGroups(); }, 10000);
-setInterval(() => { if (view === 'safety') loadSafety(); }, 3000);
+setInterval(() => { if (view === 'safety') loadSafety(); if (view === 'venues') loadVenues(); }, 3000);
 </script>
 </body>
 </html>
