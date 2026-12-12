@@ -7,17 +7,21 @@
 #   image         builds the CPU and the Intel (OpenVINO) images; starts the CPU one with scripts/start.sh docker and
 #                 checks the cameras run. The runners have no Intel GPU, so the Intel image is built and import-checked only.
 #   smoke-python  starts the bare-metal path with scripts/start.sh python --bg and checks it answers
+#   publish       on main and on v* tags, once everything above passed: pushes both images to ghcr.io as PRIVATE packages
+#                 ghcr.io/bogdan-mario/hackstage:latest / :latest-intel, :sha-<commit>[-intel], :<version>[-intel] for tags
 #
 # lint and test run on every push and pull request. image and smoke-python are heavier, so they run on pull requests,
-# on main and by hand (Actions tab > Run workflow). Changes to Markdown files only do not start CI.
+# on main, on v* tags and by hand (Actions tab > Run workflow). Changes to Markdown files only do not start CI.
 #
-# The images are NOT pushed to any registry: they contain ChokePoint footage (CC BY-NC 4.0, real faces), see the Dockerfile.
+# The images contain ChokePoint footage (CC BY-NC 4.0, real faces): they may only be published privately. publish stops
+# if the repository is public, and the package stays private (only people with access to the repository can pull it).
 
 name: CI
 
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]
     paths-ignore: ["**.md", "docs/**"]
   pull_request:
     branches: [main]
@@ -34,6 +38,7 @@ permissions:
 env:
   PYTHON_VERSION: "3.11"   # insightface and onnxruntime wheels need 3.11
   PYTHONUTF8: "1"
+  IMAGE: ghcr.io/bogdan-mario/hackstage   # the same names as docker-compose.yml and scripts/start.sh
 
 jobs:
   lint:
@@ -138,7 +143,7 @@ jobs:
 
   image:
     needs: [lint, test]
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -155,15 +160,15 @@ jobs:
           load: true
           push: false
           build-args: ACCEL=${{ matrix.accel }}
-          tags: ${{ matrix.accel == 'cpu' && 'hackstage:demo' || 'hackstage:intel' }}
+          tags: ${{ env.IMAGE }}:${{ matrix.accel == 'cpu' && 'latest' || 'latest-intel' }}   # the names start.sh uses
           cache-from: type=gha,scope=${{ matrix.accel }}
           cache-to: type=gha,mode=max,scope=${{ matrix.accel }}
       - name: Image size
-        run: docker image ls hackstage --format '{{.Repository}}:{{.Tag}} {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
+        run: docker image ls "$IMAGE" --format '{{.Repository}}:{{.Tag}} {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Intel image has the OpenVINO provider
         if: matrix.accel == 'intel'
         run: |
-          docker run --rm --entrypoint python hackstage:intel -c "
+          docker run --rm --entrypoint python "$IMAGE:latest-intel" -c "
           import onnxruntime as o; p = o.get_available_providers(); print(p); assert 'OpenVINOExecutionProvider' in p"
       - name: Start with scripts/start.sh docker
         if: matrix.accel == 'cpu'
@@ -193,7 +198,7 @@ jobs:
 
   smoke-python:
     needs: [test]
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -226,3 +231,60 @@ jobs:
       - name: Stop
         if: always()
         run: scripts/start.sh stop || true
+
+  publish:
+    needs: [image, smoke-python]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write          # push to ghcr.io with the workflow's own token
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false   # never stop a push halfway
+    strategy:
+      fail-fast: false
+      matrix:
+        accel: [cpu, intel]
+    steps:
+      - name: Refuse to publish from a public repository
+        if: ${{ !github.event.repository.private }}
+        run: |
+          echo "::error::The image contains CC BY-NC data with real faces: it may only be published privately."
+          exit 1
+      - uses: actions/checkout@v7   # full tree: the image includes the demo data
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+            suffix=${{ matrix.accel == 'intel' && '-intel' || '' }},onlatest=true
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+          labels: |
+            org.opencontainers.image.title=V.A.L.I. (${{ matrix.accel }})
+            org.opencontainers.image.description=Vision AI for Live Intervention: festival safety console (${{ matrix.accel }} image). Contains CC BY-NC 4.0 demo data.
+      - name: Build and push (ACCEL=${{ matrix.accel }})
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          build-args: ACCEL=${{ matrix.accel }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.accel }}   # the image job just built it: this is almost all cache hits
+      - name: Summary
+        run: |
+          { echo "### Published (${{ matrix.accel }}, private)"; echo '```'; echo "${{ steps.meta.outputs.tags }}"; echo '```'
+            echo "Pull: \`docker login ghcr.io\` (token with read:packages), then \`scripts/start.sh docker --pull\`."; } >> "$GITHUB_STEP_SUMMARY"

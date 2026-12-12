@@ -103,7 +103,7 @@ The demo data ships with the repository.
 git clone https://github.com/Bogdan-Mario/Hackstage && cd Hackstage
 
 scripts/start.sh python          # bare metal: creates .venv, installs, starts the full demo
-scripts/start.sh docker          # or in a container (Docker or Podman)
+scripts/start.sh docker          # or in a container (Docker or Podman): pulls the private ghcr.io image, or builds it
 ```
 
 Open **http://localhost:8765**, type an operator name top-right, and the first face alert appears after about 20 seconds.
