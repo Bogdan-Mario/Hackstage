@@ -374,6 +374,8 @@
     border: 1px solid var(--line-hi);
     border-radius: var(--r);
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
   }
   .cam .bar {
     display: flex;
@@ -386,7 +388,9 @@
   .cam .bar { flex-wrap: wrap; row-gap: 6px; }
   .cam .bar b { flex: 1; font-family: var(--mono); font-size: 13px; letter-spacing: 0.4px; color: #f5f5f7; }
   .cam .bar .tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
-  .cam img { width: 100%; display: block; background: #000; min-height: 200px; }
+  /* same 4:3 picture box on every tile; other ratios are letterboxed inside it, never cropped */
+  .cam img { width: 100%; height: auto; display: block; background: #000; aspect-ratio: 4 / 3; object-fit: contain; }
+  .cam .legend { flex: 1 0 auto; align-content: flex-start; }  /* fills any spare height, so no black strip under it */
   .vis { display: inline-flex; flex-shrink: 0; border: 1px solid var(--line-hi); border-radius: var(--r-sm); overflow: hidden; }
   .vis button {
     background: transparent; border: 0; color: var(--text); opacity: 0.7; cursor: pointer;
@@ -743,7 +747,6 @@
   /* ---------- Live monitor: balanced, fixed-height console ---------- */
   .live { grid-template-columns: minmax(0, 1fr) minmax(400px, 33%); gap: 18px; }
   .cams { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
-  .cam img { max-height: 42vh; object-fit: contain; min-height: 160px; }
   .cam .bar { padding: 6px 12px; }
   .legend { padding: 6px 12px; gap: 12px; }
 
@@ -757,7 +760,8 @@
   }
   .cam.max .bar { padding: 10px 18px; }
   .cam.max .bar b { font-size: 15px; }
-  .cam.max img { flex: 1; min-height: 0; max-height: none; height: 100%; object-fit: contain; cursor: pointer; }
+  .cam.max img { flex: 1; min-height: 0; max-height: none; height: 100%; aspect-ratio: auto; object-fit: contain; cursor: pointer; }
+  .cam.max .legend { flex: none; }
   .cam.max .max-x { display: inline-flex; }
   .cam.max .max-hint { display: inline; }
 
