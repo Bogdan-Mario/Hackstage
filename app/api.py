@@ -325,6 +325,18 @@ def simulate_event(body: SimulateIn, hub: Hub = Depends(get_hub), actor: str = D
     return row
 
 
+@app.post("/api/doors/{camera}/pass", status_code=202)
+def door_pass(camera: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    """A door reader calls this each time it accepts a pass (no identity). Tailgating is then 'more people in than passes'."""
+    worker = hub.bag_workers.get(camera)
+    doors = [w for w in (worker.watchers if worker else []) if hasattr(w, "register_pass")]
+    if not doors:
+        raise HTTPException(404, "no tailgating watcher on that camera (start with HS_TAILGATE=1 and a door in configs/doors.yaml)")
+    for w in doors:
+        w.register_pass(worker.now())
+    return {"camera": camera, "doors": [w.door["name"] for w in doors]}
+
+
 @app.post("/api/events/{eid}/{action}")
 def event_action(eid: str, action: str, request: Request, body: ActionIn | None = None, hub: Hub = Depends(get_hub)):
     if action not in ev_mod.ACTIONS:

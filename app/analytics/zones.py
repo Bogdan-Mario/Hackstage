@@ -26,6 +26,16 @@ def load_restricted(path: str | None = None) -> dict:
     return {cam: v.get("areas", []) for cam, v in cams.items()}
 
 
+DOORS = Path(__file__).resolve().parents[2] / "configs" / "doors.yaml"
+
+
+def load_doors(path: str | None = None) -> dict:
+    """camera id -> list of controlled doors ({name, line, inside}); empty when the file is missing."""
+    p = Path(path or os.environ.get("HS_DOORS_CONFIG") or DOORS)
+    cams = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("cameras", {}) if p.exists() else {}
+    return {cam: v.get("doors", []) for cam, v in cams.items()}
+
+
 def build_counters(camera_id: str, frame_w: int, frame_h: int, density_cfg: dict, zones: dict | None = None) -> list[ZoneCounter]:
     """ZoneCounters for one camera at the given frame size (empty list if the camera has no zones)."""
     out = []

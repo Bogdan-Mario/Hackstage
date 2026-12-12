@@ -18,10 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.analytics.bags import BagWatch  # noqa: E402
 from app.analytics.config import load_config  # noqa: E402
 from app.analytics.intrusion import IntrusionWatch  # noqa: E402
+from app.analytics.tailgate import TailgateWatch  # noqa: E402
 from app.analytics.panic import PanicWatch  # noqa: E402
 from app.analytics.tamper import TamperWatch  # noqa: E402
 from app.analytics.objects import BAG_CLASSES, PERSON, ObjectBackend  # noqa: E402
-from app.analytics.zones import load_restricted  # noqa: E402
+from app.analytics.zones import load_doors, load_restricted  # noqa: E402
 
 
 def main() -> None:
@@ -31,8 +32,10 @@ def main() -> None:
     ap.add_argument("--fps", type=float, default=None, help="frames analysed per second (default from config)")
     ap.add_argument("--max-s", type=float, default=None, help="stop after this many seconds of video")
     ap.add_argument("--model", default=None, help="ONNX detector (default models/yolox_s_coco.onnx)")
+    ap.add_argument("--device", default="cpu", help="cpu or cuda")
     ap.add_argument("--areas-from", default=None, help="camera id in configs/restricted.yaml to use as restricted areas")
     ap.add_argument("--tamper", action="store_true", help="also run the camera-tamper watcher")
+    ap.add_argument("--doors-from", default=None, help="camera id in configs/doors.yaml to use as controlled doors")
     ap.add_argument("--panic", action="store_true", help="also run the sudden-dispersal watcher")
     ap.add_argument("--no-bags", action="store_true")
     ap.add_argument("--out", default=None)
@@ -42,11 +45,13 @@ def main() -> None:
     cap = cv2.VideoCapture(a.video)
     vfps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     step = max(1, round(vfps / (a.fps or cfg["bags"]["analysis_fps"])))
-    ob = ObjectBackend(a.model, score_thr=min(0.25, cfg["bags"]["min_score"]))
+    ob = ObjectBackend(a.model, a.device, score_thr=min(0.25, cfg["bags"]["min_score"]))
     cam = Path(a.video).stem
     watchers = [] if a.no_bags else [BagWatch(cfg, cam, a.unattended_s)]
     if a.areas_from:
         watchers.append(IntrusionWatch(cfg, cam, load_restricted()[a.areas_from]))
+    for door in (load_doors()[a.doors_from] if a.doors_from else []):
+        watchers.append(TailgateWatch(cfg, cam, door))
     if a.panic:
         watchers.append(PanicWatch(cfg, cam))
     if a.tamper:

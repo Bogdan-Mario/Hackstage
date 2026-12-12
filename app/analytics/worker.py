@@ -142,10 +142,14 @@ class SceneWorker(threading.Thread):
         self.camera, self.hub, self.backend, self.watchers = camera, hub, backend, watchers
         self.cfg = load_config()
         self.period = 1.0 / max(w.fps for w in watchers)
+        self.t0 = time.time()                           # the watchers' clock starts here
         self.stop_event = threading.Event()
 
+    def now(self) -> float:
+        return time.time() - self.t0
+
     def run(self) -> None:
-        t0, last_seq = time.time(), -1
+        last_seq = -1
         while not self.stop_event.wait(self.period):
             frame, seq = self.camera.raw_frame()
             if frame is None or seq == last_seq:
@@ -156,7 +160,7 @@ class SceneWorker(threading.Thread):
             bags = [d for d in dets if d.cls in BAG_CLASSES]
             wh = (frame.shape[1], frame.shape[0])
             for w in self.watchers:
-                for ev in w.update(time.time() - t0, people, bags, wh, datetime.now(), frame):
+                for ev in w.update(self.now(), people, bags, wh, datetime.now(), frame):
                     self._store(ev, frame, people)
 
     def _store(self, ev: dict, frame, people) -> None:

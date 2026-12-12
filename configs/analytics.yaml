@@ -97,6 +97,15 @@ panic:
   recover_s: 3.0
   cut_diff: 25                   # mean grey-level change between frames that means the feed cut to another scene
 
+# Tailgating: more people through a controlled door than passes accepted (or, with no pass feed, two or more together).
+tailgate:
+  analysis_fps: 5
+  window_s: 4.0                  # no pass feed: entries this close together count as one group
+  pass_window_s: 6.0             # with a pass feed: entries and accepted passes are matched inside this window
+  cooldown_s: 10.0               # one alert per group, not one per person
+  min_score: 0.45
+  lost_s: 2.0
+
 alerts:
   duplicate_suppress_s: 60
   camera_offline_s: 10          # a camera with no frame for this long is shown to the operator

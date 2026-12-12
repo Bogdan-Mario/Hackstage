@@ -205,6 +205,12 @@ class Hub:
             from app.analytics.config import load_config as _lc
             from app.analytics.tamper import TamperWatch
             watchers.append(TamperWatch(_lc(), cam_id))
+        if os.environ.get("HS_TAILGATE") == "1":                   # only cameras that have doors in doors.yaml
+            from app.analytics.config import load_config as _lc
+            from app.analytics.tailgate import TailgateWatch
+            from app.analytics.zones import load_doors
+            for door in load_doors().get(cam_id, []):
+                watchers.append(TailgateWatch(_lc(), cam_id, door))
         panic_cams = [c for c in os.environ.get("HS_PANIC_CAMS", "").split(",") if c]
         if os.environ.get("HS_PANIC") == "1" and (not panic_cams or cam_id in panic_cams):
             from app.analytics.config import load_config as _lc

@@ -21,6 +21,7 @@ _REQUIRED = {
                "covered_std_ratio", "covered_dark_ratio", "defocused_rel_ratio", "moved_shift_ratio", "moved_angle_deg"),
     "panic": ("analysis_fps", "work_width", "pixel_motion_px", "fast_s", "slow_s", "ratio", "speed_floor", "min_moving_share",
               "min_calm_share", "confirm_s", "calm_ratio", "recover_s", "cut_diff"),
+    "tailgate": ("analysis_fps", "window_s", "pass_window_s", "cooldown_s", "min_score", "lost_s"),
     "alerts": ("duplicate_suppress_s", "camera_offline_s", "retention_hours", "clip_before_s", "clip_after_s"),
 }
 
