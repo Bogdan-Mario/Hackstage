@@ -1,0 +1,23 @@
+# One-command demo on any PC with Docker:
+#   docker compose run --rm fetch-data     # once: downloads ~750 MB of demo data into ./data (and builds the videos)
+#   docker compose up --build              # then open http://localhost:8765
+services:
+  fetch-data:
+    build: .
+    profiles: ["setup"]
+    command: ["python", "scripts/fetch_demo_data.py"]
+    volumes:
+      - ./data:/app/data
+      - models:/root/.insightface
+      - cache:/root/.cache
+  app:
+    build: .
+    ports: ["8765:8765"]
+    volumes:
+      - ./data:/app/data
+      - models:/root/.insightface     # face model, downloaded on first start (~280 MB)
+      - cache:/root/.cache            # pose model (rtmlib)
+    restart: unless-stopped
+volumes:
+  models:
+  cache:

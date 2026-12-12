@@ -84,7 +84,7 @@ class CameraWorker(threading.Thread):
                     break
                 continue
             self.last_frame_ts = time.time()
-            self._raw = (frame.copy() if self.hub.falls_on else None, self._raw[1] + 1)
+            self._raw = (frame.copy() if self.cam_id in self.hub.fall_workers else None, self._raw[1] + 1)
             if i % self.stride == 0:
                 t_a = time.time()
                 with self.hub.engine_lock:
@@ -165,7 +165,8 @@ class Hub:
         w = CameraWorker(cam_id, source, self, stride)
         self.cameras[cam_id] = w
         w.start()
-        if self.falls_on:
+        fall_cams = [c for c in os.environ.get("HS_FALL_CAMS", "").split(",") if c]   # empty = every camera
+        if self.falls_on and (not fall_cams or cam_id in fall_cams):
             from app.analytics.pose import PoseBackend
             from app.analytics.worker import FallWorker
             self._pose = self._pose or PoseBackend()   # one model shared by all cameras

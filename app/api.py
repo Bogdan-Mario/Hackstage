@@ -57,6 +57,10 @@ async def lifespan(app: FastAPI):
         video = ROOT / os.environ.get("HS_DEMO_VIDEO", "data/video/synthetic_gate.mp4")
         if video.exists() and "gate-1" not in hub.cameras:
             hub.add_camera("gate-1", str(video))
+        # optional second demo camera (e.g. a fall clip) for the safety events demo
+        video2 = os.environ.get("HS_DEMO_VIDEO2", "")
+        if video2 and (ROOT / video2).exists() and "room-1" not in hub.cameras:
+            hub.add_camera("room-1", str(ROOT / video2))
 
     async def janitor():
         while True:

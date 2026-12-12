@@ -1,0 +1,10 @@
+.venv
+.git
+__pycache__
+*.pyc
+.pytest_cache
+# datasets, videos, databases and models are mounted as volumes, never baked into the image (licences, size)
+data
+*.db
+*.onnx
+*.mp4

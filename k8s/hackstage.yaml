@@ -1,0 +1,92 @@
+# Hackstage demo on Kubernetes (single node is fine: Docker Desktop, minikube, k3s, kind).
+#
+#   docker build -t hackstage:demo .                       # build the image (minikube: `minikube image load hackstage:demo`;
+#                                                          #  kind: `kind load docker-image hackstage:demo`)
+#   kubectl apply -f k8s/hackstage.yaml
+#   kubectl -n hackstage wait --for=condition=complete job/fetch-data --timeout=30m   # downloads ~750 MB once
+#   kubectl -n hackstage rollout restart deploy/hackstage  # start the app after the data exists
+#   kubectl -n hackstage port-forward svc/hackstage 8765:8765   -> http://localhost:8765
+#
+# Secrets (operator tokens, webhook URL) are NOT in this file: create them with
+#   kubectl -n hackstage create secret generic hackstage-secrets --from-literal=HS_TOKEN_ADMIN=... (optional)
+apiVersion: v1
+kind: Namespace
+metadata: {name: hackstage}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: hackstage-data, namespace: hackstage}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: {requests: {storage: 8Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: hackstage-models, namespace: hackstage}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: fetch-data, namespace: hackstage}
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: fetch
+          image: hackstage:demo
+          imagePullPolicy: IfNotPresent
+          command: ["python", "scripts/fetch_demo_data.py"]
+          volumeMounts:
+            - {name: data, mountPath: /app/data}
+            - {name: models, mountPath: /root/.insightface, subPath: insightface}
+            - {name: models, mountPath: /root/.cache, subPath: cache}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: hackstage-data}
+        - name: models
+          persistentVolumeClaim: {claimName: hackstage-models}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hackstage, namespace: hackstage}
+spec:
+  replicas: 1                      # one replica: SQLite database and in-memory camera state
+  strategy: {type: Recreate}       # the data volume is ReadWriteOnce
+  selector: {matchLabels: {app: hackstage}}
+  template:
+    metadata: {labels: {app: hackstage}}
+    spec:
+      containers:
+        - name: app
+          image: hackstage:demo
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 8765}]
+          envFrom:
+            - secretRef: {name: hackstage-secrets, optional: true}
+          readinessProbe:
+            httpGet: {path: /api/cameras, port: 8765}
+            initialDelaySeconds: 60
+            periodSeconds: 10
+          resources:
+            requests: {cpu: "1", memory: 2Gi}
+            limits: {memory: 6Gi}
+          volumeMounts:
+            - {name: data, mountPath: /app/data}
+            - {name: models, mountPath: /root/.insightface, subPath: insightface}
+            - {name: models, mountPath: /root/.cache, subPath: cache}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: hackstage-data}
+        - name: models
+          persistentVolumeClaim: {claimName: hackstage-models}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hackstage, namespace: hackstage}
+spec:
+  selector: {app: hackstage}
+  ports: [{port: 8765, targetPort: 8765}]

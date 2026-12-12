@@ -67,6 +67,7 @@ class CameraPipeline:
         self._tracks: dict[int, Track] = {}
         self._ids = itertools.count(1)
         self._alert_ids = itertools.count(1)
+        self._run = format(int(time.time()) % 36 ** 4, "x")   # keeps ids unique across restarts on the same database
         self._frame_no = 0
         self._last_alert: dict[str, float] = {}
 
@@ -129,7 +130,7 @@ class CameraPipeline:
         track.alerted = True
         self._last_alert[pid] = now
         person = self.watchlist.get(pid)
-        alert = Alert(f"{self.camera}-{next(self._alert_ids)}", now, self.camera, best,
+        alert = Alert(f"{self.camera}-{self._run}-{next(self._alert_ids)}", now, self.camera, best,
                       face.bbox, buf.tobytes() if ok else b"", frame_time,
                       check_against_card(person.attrs, frame, face.bbox) if person else {})
         if self.on_alert:

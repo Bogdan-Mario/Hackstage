@@ -1,0 +1,16 @@
+# CPU install (works on any PC). For an NVIDIA GPU, replace onnxruntime with onnxruntime-gpu and add the nvidia-*-cu12 wheels.
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+pydantic>=2.6
+pyyaml>=6.0
+numpy>=1.26
+scipy>=1.11
+scikit-learn>=1.4
+scikit-image>=0.22
+opencv-python-headless>=4.9
+onnxruntime>=1.18
+insightface>=0.7.3
+rtmlib>=0.0.13
+httpx>=0.27
+pytest>=8.0
