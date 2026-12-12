@@ -15,7 +15,9 @@
 #   --lan           listen on all interfaces (other devices on the network can open it), default is this PC only
 #   --keep-db       keep the database of the last run (default: start with a fresh one, as docs/SETUP.md advises)
 #   --minimal       only the gate-1 face camera and the room-1 fall camera (for a weak laptop)
-#   --cpu           force the CPU even if a GPU is available
+#   --cpu           run every model on the CPU even if a GPU / NPU is available
+#   --intel         install the OpenVINO build of onnxruntime (Intel GPU / NPU); default: when one is found
+#   --no-intel      keep the plain CPU build of onnxruntime
 # Options (docker only):
 #   --build         rebuild the image (it is built from the COMMITTED files: commit your changes first)
 #   --reset         wipe the containers' data volume first (fresh database)
@@ -34,7 +36,7 @@ IMAGE="hackstage:demo"
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit "${1:-0}"; }
 
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
@@ -75,23 +77,43 @@ find_python311() {
   fi
 }
 
-install_requirements() {
-  local want have=""
-  want="$(cksum < requirements.txt)"
+has_intel_accel() {  # an Intel NPU, or an Intel GPU, that OpenVINO could use (Linux)
+  compgen -G "/dev/accel/accel*" >/dev/null && return 0
+  grep -qs 0x8086 /sys/class/drm/card*/device/vendor
+}
+
+install_requirements() {  # install_requirements intel(0|1)
+  local intel=$1 want have=""
+  want="$(cksum < requirements.txt) intel=$intel"
+  [[ "$intel" == 1 ]] && want+=" $(cksum < requirements-intel.txt)"
   [[ -f .venv/.requirements.stamp ]] && have="$(cat .venv/.requirements.stamp)"
   [[ "$want" == "$have" ]] && return 0
   say "installing requirements (first time takes a few minutes)"
-  if command -v uv >/dev/null; then uv pip install --python "$VENV_PY" -r requirements.txt
-  else "$VENV_PY" -m pip install -r requirements.txt; fi
+  local pip=("$VENV_PY" -m pip)
+  command -v uv >/dev/null && pip=(uv pip)
+  local py=(); [[ "${pip[0]}" == uv ]] && py=(--python "$VENV_PY")
+  "${pip[@]}" install "${py[@]}" -r requirements.txt
+  # onnxruntime and onnxruntime-openvino ship the same module: keep exactly one of them
+  if [[ "$intel" == 1 ]]; then
+    say "Intel GPU/NPU found: installing the OpenVINO build of onnxruntime (--no-intel to skip)"
+    "${pip[@]}" uninstall "${py[@]}" onnxruntime >/dev/null 2>&1 || true
+    "${pip[@]}" install "${py[@]}" --reinstall -r requirements-intel.txt 2>/dev/null \
+      || "${pip[@]}" install "${py[@]}" --force-reinstall -r requirements-intel.txt
+  else
+    "${pip[@]}" uninstall "${py[@]}" onnxruntime-openvino >/dev/null 2>&1 || true
+    "${pip[@]}" install "${py[@]}" --reinstall onnxruntime 2>/dev/null || "${pip[@]}" install "${py[@]}" --force-reinstall onnxruntime
+  fi
   echo "$want" > .venv/.requirements.stamp
 }
 
 demo_env() {  # sets defaults only where the caller has not set the variable already
   local minimal=$1 extra=""
-  : "${HS_DEMO:=1}" "${HS_DB:=data/demo_run.db}" "${HS_DEMO_WATCHLIST:=data/chokepoint/watchlist}"
+  # live runs write alert snapshots to data/run/snapshots: data/snapshots holds the committed demo pictures, which a fresh
+  # database would otherwise overwrite (event numbers restart at 1)
+  : "${HS_DEMO:=1}" "${HS_DB:=data/demo_run.db}" "${HS_SNAPSHOTS:=data/run/snapshots}" "${HS_DEMO_WATCHLIST:=data/chokepoint/watchlist}"
   : "${HS_DEMO_VIDEO:=data/video/chokepoint_P1E_S1_C1.mp4}" "${HS_DEMO_VIDEO2:=data/video/fall_reel.mp4}"
   : "${HS_FALLS:=1}" "${HS_FALL_CAMS:=room-1}" "${HS_FALL_ZONE:=demo}"
-  export PYTHONUTF8=1 HS_DEMO HS_DB HS_DEMO_WATCHLIST HS_DEMO_VIDEO HS_DEMO_VIDEO2 HS_FALLS HS_FALL_CAMS HS_FALL_ZONE
+  export PYTHONUTF8=1 HS_DEMO HS_DB HS_SNAPSHOTS HS_DEMO_WATCHLIST HS_DEMO_VIDEO HS_DEMO_VIDEO2 HS_FALLS HS_FALL_CAMS HS_FALL_ZONE
   if [[ "$minimal" == 1 ]]; then
     : "${HS_FACE_CAMS:=gate-1}"; export HS_FACE_CAMS
     return
@@ -114,12 +136,12 @@ seed_groups_local() {
 }
 
 cmd_python() {
-  local port=8765 bg=0 host=127.0.0.1 keep=0 minimal=0 seed=1
+  local port=8765 bg=0 host=127.0.0.1 keep=0 minimal=0 seed=1 intel=auto
   while [[ $# -gt 0 ]]; do
     case $1 in
       --port) port=${2:?--port needs a number}; shift ;;
       --bg) bg=1 ;; --lan) host=0.0.0.0 ;; --keep-db) keep=1 ;; --minimal) minimal=1 ;;
-      --cpu) export HS_DEVICE=cpu ;; --no-seed) seed=0 ;;
+      --cpu) export HS_DEVICE=cpu ;; --no-seed) seed=0 ;; --intel) intel=1 ;; --no-intel) intel=0 ;;
       -h|--help) usage ;; *) die "unknown option: $1 (see scripts/start.sh --help)" ;;
     esac
     shift
@@ -128,7 +150,8 @@ cmd_python() {
   [[ -d data/video ]] || die "data/video is missing: the demo clips come with the repo (git lfs?) or from scripts/fetch_demo_data.py"
 
   find_python311
-  install_requirements
+  if [[ "$intel" == auto ]]; then if has_intel_accel; then intel=1; else intel=0; fi; fi
+  install_requirements "$intel"
   demo_env "$minimal"
   mkdir -p "$RUN_DIR"
   if [[ "$keep" == 0 ]]; then rm -f "$HS_DB" "$HS_DB-wal" "$HS_DB-shm"; fi

@@ -30,6 +30,11 @@ A demo camera whose video file is missing is skipped silently; the rest still ru
 (install only one of onnxruntime / onnxruntime-gpu, they share a module name). `app/cuda_setup.py` registers the DLL folder; no CUDA toolkit install is needed.
 The models use the GPU by default and fall back to the CPU by themselves; `HS_DEVICE=cpu` forces the CPU. A 1660 Ti with driver 555 works with these wheels.
 
+**Optional Intel GPU / NPU (Core Ultra, Iris Xe, Arc)**: `scripts/start.sh python` does it automatically (`--no-intel` to skip). By hand:
+`pip uninstall onnxruntime` then `pip install -r requirements-intel.txt`; for the iGPU also install the compute runtime
+(Arch `intel-compute-runtime`, Ubuntu `intel-opencl-icd`). `GET /api/health` lists the device per model; see the README "Acceleration" section.
+The Docker image stays CPU-only.
+
 **Speed tip**: face matching is the heaviest job and cameras share one engine. `HS_FACE_CAMS` limits it to the cameras that need it (empty = every camera). On the dev PC this took six cameras from ~4 fps to ~29 fps. A game on the same GPU (e.g. World of Warcraft) slows everything: close it before a demo.
 
 **Hardware**: six cameras with all watchers is heavy (about 12 CPU cores busy on the dev PC). Close games, Docker Desktop and extra browser tabs, keep ONE dashboard tab open, and

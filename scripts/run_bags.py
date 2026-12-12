@@ -32,7 +32,7 @@ def main() -> None:
     ap.add_argument("--fps", type=float, default=None, help="frames analysed per second (default from config)")
     ap.add_argument("--max-s", type=float, default=None, help="stop after this many seconds of video")
     ap.add_argument("--model", default=None, help="ONNX detector (default models/yolox_s_coco.onnx)")
-    ap.add_argument("--device", default=None, help="cpu or cuda (default: HS_DEVICE, else cuda with CPU fallback)")
+    ap.add_argument("--device", default=None, help="cpu, cuda, npu, gpu or openvino-cpu (default: HS_DEVICE, else the fastest found; see app/accel.py)")
     ap.add_argument("--areas-from", default=None, help="camera id in configs/restricted.yaml to use as restricted areas")
     ap.add_argument("--tamper", action="store_true", help="also run the camera-tamper watcher")
     ap.add_argument("--doors-from", default=None, help="camera id in configs/doors.yaml to use as controlled doors")

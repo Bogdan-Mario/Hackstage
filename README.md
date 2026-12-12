@@ -53,8 +53,26 @@ on `main` and by hand. Tests that need the locally built `data/demo` folder skip
 `app/engine.py` detect+embed (InsightFace) · `matcher.py` watchlist · `pipeline.py` track+debounce+alert ·
 `service.py` camera threads · `api.py` FastAPI/WebSocket · `db.py` SQLite · `static/index.html` dashboard.
 
-## GPU note
-Driver supports CUDA 12.5, so use `onnxruntime-gpu==1.22.0` with the `nvidia-*-cu12` wheels (see `app/cuda_setup.py`).
+## Acceleration (NVIDIA, Intel GPU / NPU, CPU)
+`app/accel.py` picks a device per model role (face, objects, pose detector, pose keypoints): CUDA if present, else the Intel
+NPU / iGPU through OpenVINO, else the CPU. `GET /api/health` shows what each role uses. Override with `HS_DEVICE=cpu|cuda|gpu|npu`
+or per role (`HS_DEVICE_FACE=gpu`); `python scripts/bench_devices.py` times every model on every device.
+- **Intel** (Core Ultra NPU, Iris Xe / Arc iGPU): `scripts/start.sh python` installs `requirements-intel.txt` (OpenVINO build of
+  onnxruntime) by itself when it finds one. The iGPU also needs the OS compute runtime (`pacman -S intel-compute-runtime`,
+  `apt install intel-opencl-icd`). Compiled models are cached in `~/.cache/hackstage/openvino` (first start compiles).
+- **NVIDIA**: driver supports CUDA 12.5, so use `onnxruntime-gpu==1.22.0` with the `nvidia-*-cu12` wheels (see `app/cuda_setup.py`).
+
+Measured on a Core Ultra 7 155U laptop, full demo (4 cameras, faces on 2), nobody watching:
+
+| | before | CPU only now | NPU + iGPU now |
+|---|---|---|---|
+| CPU load (of 1400%) | 1334% | 813% | **120%** |
+| camera fps (gate / door-crowd) | 23 / 18 | 30 / 30 | **30 / 30** |
+| face check per frame (gate / door-crowd) | 2.2 s / 6.8 s | 0.4 s / 1.8 s | **24 ms / 46 ms** |
+
+Why it got smoother: face matching runs on its own thread per camera (the video never waits for it), browser JPEGs are only
+encoded while a tile is open (15 fps, `HS_STREAM_FPS`), and model / OpenCV thread pools are capped (`HS_ORT_THREADS`, `HS_CV_THREADS`)
+instead of each grabbing every core. On the NPU, face embeddings match the CPU to cosine 0.9998 (alert threshold 0.50).
 
 ## Known limits
 Demo uses synthetic composited faces; accuracy on real crowd footage will be lower. Real festival crowd
