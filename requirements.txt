@@ -1,6 +1,7 @@
 # CPU install (works on any PC). For an NVIDIA GPU, replace onnxruntime with onnxruntime-gpu and add the nvidia-*-cu12 wheels.
 fastapi>=0.110
 uvicorn>=0.29
+websockets>=12   # uvicorn needs it for /ws (live alert pushes); without it every connection is refused
 python-multipart>=0.0.9
 pydantic>=2.6
 pyyaml>=6.0

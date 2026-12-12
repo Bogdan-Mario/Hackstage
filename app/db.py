@@ -108,6 +108,10 @@ class Database:
         return out
 
     # alerts
+    def has_pending_alert(self, person_id: str, camera: str) -> bool:
+        return bool(self._q("SELECT 1 FROM alerts WHERE person_id=? AND camera=? AND status='pending' LIMIT 1",
+                            (person_id, camera)))
+
     def save_alert(self, a: dict) -> None:
         self._q("INSERT INTO alerts(id,ts,camera,person_id,name,category,case_id,score,confidence,snapshot,attr_check)"
                 " VALUES(?,?,?,?,?,?,?,?,?,?,?)",

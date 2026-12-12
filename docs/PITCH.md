@@ -1,4 +1,4 @@
-# Pitch: Beach Please! / Hackstage (first draft, 3 minutes)
+# Pitch: Beach Please! / V.A.L.I. – Vision AI for Live Intervention (first draft, 3 minutes)
 
 New file, supersedes nothing. Linked from DEMO.md. Edit freely, this is a draft for the team.
 

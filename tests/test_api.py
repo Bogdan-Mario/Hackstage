@@ -147,6 +147,19 @@ def test_alert_review_can_be_undone(client):
     assert "reopen" in [e["action"] for e in client.get("/api/audit").json()]
 
 
+def test_repeat_sightings_wait_behind_the_pending_card(client):
+    hub = api.app.state.hub
+    m = Match("p1", "MISSING-01", Category.MISSING, "C1", 0.7, Confidence.HIGH)
+    jp = cv2.imencode(".jpg", np.zeros((50, 50, 3), np.uint8))[1].tobytes()
+    sight = lambda aid, cam: hub.on_alert(Alert(aid, time.time(), cam, m, (0, 0, 10, 10), jp))  # noqa: E731
+    sight("a1", "gate")
+    sight("a2", "gate")          # same person, same camera, first card not decided yet: held back
+    assert [a["id"] for a in client.get("/api/alerts").json()] == ["a1"] and hub.repeats_held == 1
+    sight("a3", "door")          # another camera is new information: a new card
+    client.post("/api/alerts/a1/dismiss")
+    sight("a4", "gate")          # decided: the next sighting is a new card again
+    assert {a["id"] for a in client.get("/api/alerts").json()} == {"a1", "a3", "a4"}
+
 def test_camera_vision_mode(client):
     hub = api.app.state.hub
     assert client.put("/api/cameras/nope/vision", json={"mode": "night"}).status_code == 404
@@ -159,3 +172,10 @@ def test_camera_vision_mode(client):
         assert "camera_vision" in [e["action"] for e in client.get("/api/audit").json()]
     finally:
         hub.remove_camera("cam-v")
+
+
+def test_server_can_accept_websockets():
+    # uvicorn refuses every /ws connection when neither library is installed (the console then shows "reconnecting…");
+    # the TestClient does not need them, so the other tests cannot catch it
+    import importlib.util
+    assert importlib.util.find_spec("websockets") or importlib.util.find_spec("wsproto")
