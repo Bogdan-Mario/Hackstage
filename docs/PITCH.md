@@ -36,8 +36,11 @@ problems first.
 - **Runs on a laptop**: on an Intel Core Ultra the models use the NPU and the built-in GPU. CPU load for the full demo fell from
   1334% to 120% (of 1400%), every camera at 30 fps, a face check takes 24 ms instead of 2.2 s, and it uses ~775 MB of memory.
 - One alert card per person per camera until someone decides: the operator sees a short list, not a flood.
-- 161 automated tests run on every change (GitHub Actions), including one that fails the build if the no-faces part ever
-  imports a face library. The CPU and Intel images are built, started and checked on every merge.
+- **From alert to intervention**: the nearest free steward is suggested by distance on the site map and gets the job on their
+  phone; the handover report measures time to first response and time to close for every event type.
+- 196 automated tests run on every change (GitHub Actions, coverage floor 80%), including one that fails the build if the
+  no-faces part ever imports a face library. The CPU and Intel images are built, started and checked, and exactly the tested
+  image is published.
 
 ## Honest limits (say them first, it earns trust)
 Crowd footage rarely has usable faces, so face cameras belong at gates and entrances. Bag detection misses

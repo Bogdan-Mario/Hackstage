@@ -1,0 +1,34 @@
+# The festival site on one flat map, in metres from the top-left corner. Used for the "last seen" trail of a case
+# (where each camera is) and for sending the nearest steward to an event (where each steward post is).
+# Demo layout: an invented beach festival. A real event measures these on its site plan (any corner works as 0,0).
+map:
+  name: Beach festival (demo layout)
+  width_m: 400
+  height_m: 260
+
+# camera id -> position and a short label. Cameras not listed still work; they just have no place on the map.
+cameras:
+  gate-1:     {x: 40,  y: 130, label: Main gate}
+  door-crowd: {x: 95,  y: 70,  label: Toilets north door}
+  room-1:     {x: 300, y: 205, label: First aid tent}
+  bag-1:      {x: 180, y: 195, label: Food court}
+  tamper-1:   {x: 250, y: 60,  label: Backstage fence}
+  panic-1:    {x: 230, y: 130, label: Main stage front}
+
+# steward posts: a staff phone picks its post, and dispatch suggests the nearest free one
+posts:
+  post-gate:   {x: 55,  y: 150, label: Gate A post}
+  post-north:  {x: 110, y: 50,  label: North toilets post}
+  post-stage:  {x: 215, y: 110, label: Stage barrier post}
+  post-food:   {x: 165, y: 215, label: Food court post}
+  post-medic:  {x: 315, y: 220, label: First aid post}
+
+# guest-report areas (configs/analytics.yaml reports.zones) -> position, so a phone report can be dispatched by distance too
+zones:
+  Main stage:      {x: 230, y: 120}
+  Beach bar:       {x: 330, y: 100}
+  Food court:      {x: 180, y: 200}
+  Toilets north:   {x: 100, y: 60}
+  Gate A:          {x: 45,  y: 135}
+  Camping:         {x: 360, y: 30}
+  Info Point:      {x: 80,  y: 200}

@@ -7,6 +7,8 @@ Short and current. The README has the full picture; `TODO.md` lists what is deci
   person decides, footage search, cases, ID-card check, friend groups told only after a human confirms.
 - **Safety analytics (no faces):** falls, crowd density with heightened watch, queues, unattended bags, restricted areas,
   tailgating, camera tamper, sudden dispersal, guest problem reports, staff phone alerts and actions, find-a-friend pings.
+- **Intervention:** a last-seen trail per case on the site map, dispatch to the nearest free steward's phone
+  (posts and availability set on the phone, "On my way"), and a printable shift handover report with response times.
 - **Runs on a laptop:** Intel NPU and iGPU through OpenVINO (`app/accel.py`), every demo camera at 25–30 fps.
 - **Long shifts:** cameras that are missing at start or drop keep retrying, enrolment and searches never freeze the server,
   hourly retention for alerts, events, files and logs, at most two footage searches at once.

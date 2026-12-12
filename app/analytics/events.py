@@ -102,7 +102,10 @@ def ingest(db, cfg: dict, ev: dict) -> dict | None:
     return db.get_event(row["id"])
 
 
-def act(db, event_id: str, action: str, actor: str, reason: str | None = None, note: str | None = None) -> dict:
+def act(db, event_id: str, action: str, actor: str, reason: str | None = None, note: str | None = None,
+        device_id: str | None = None) -> dict:
+    """Carry out an operator action. Each one is recorded in event_actions (response times for the handover report);
+    `device_id` is the staff phone that acted or that a dispatch was sent to."""
     if action not in ACTIONS:
         raise EventError(404, f"action must be one of {', '.join(ACTIONS)}")
     ev = db.get_event(event_id)
@@ -120,6 +123,7 @@ def act(db, event_id: str, action: str, actor: str, reason: str | None = None, n
         now = db.get_event(event_id)
         raise EventError(409, f"someone else already changed this event (it is {now['status'] if now else 'gone'})")
     db.audit(actor, f"event_{action}", f"{event_id} {ev['type']} {ev['camera_id']}" + (f" reason={reason}" if reason else ""))
+    db.add_event_action(event_id, action, actor, reason if action == "false_alarm" else None, device_id)
     return row
 
 

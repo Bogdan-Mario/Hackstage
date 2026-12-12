@@ -27,6 +27,8 @@ from app.enroll import EnrolError, embedding_from_image, enrol, enrol_folder
 from app.matcher import Category
 from app.notify import on_confirmed
 from app import accel
+from app import site as site_mod
+from app.handover import build_handover
 from app.search import SearchBusy
 from app.service import STREAM_FPS, Hub
 
@@ -124,7 +126,9 @@ app = FastAPI(title="V.A.L.I. – Vision AI for Live Intervention", lifespan=lif
 # Requests that arrive through a tunnel (Cloudflare adds these headers) may only reach a staff phone page and its push
 # endpoints. The console, cameras, watchlist and everything else answer "not found" from outside; local and LAN use is unchanged.
 _TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray", "x-forwarded-for")
-_PUBLIC_PREFIXES = ("/s/", "/api/s/", "/sw.js", "/report", "/api/report", "/m/", "/api/m/")
+_PUBLIC_PREFIXES = ("/s/", "/api/s/", "/sw.js", "/report", "/api/report", "/m/", "/api/m/",
+                    # what the phone pages load for Add to Home Screen and notifications (no data in them)
+                    "/static/manifest.webmanifest", "/static/vali-icon-", "/static/vali-logo.svg")
 
 
 @app.middleware("http")
@@ -335,6 +339,7 @@ def need(permission: str):
 class ActionIn(BaseModel):
     reason: str | None = None
     note: str | None = Field(default=None, max_length=200)
+    device_id: str | None = Field(default=None, max_length=16)   # dispatch: send it to this staff phone
 
 
 class SimulateIn(BaseModel):
@@ -352,7 +357,25 @@ def me(request: Request):
 
 @app.get("/api/events")
 def list_events(status: str = "open", limit: int = 200, hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
-    return [ev_mod.decorate(r) for r in hub.db.list_events(None if status == "all" else status, min(limit, 500))]
+    rows = [ev_mod.decorate(r) for r in hub.db.list_events(None if status == "all" else status, min(limit, 500))]
+    devices = hub.db.staff_devices()
+    names = {d["id"]: d["name"] for d in devices}
+    site = site_mod.load_site()
+    for r in rows:
+        r["assigned_name"] = names.get(r.get("assigned_to") or "")
+        if r["status"] in ("new", "acknowledged") and devices:   # who to send: nearest free steward first
+            r["staff"] = site_mod.suggest_staff(site, r, devices)[:6]
+    return rows
+
+
+@app.get("/api/events/{eid}/suggest")
+def suggest_staff(eid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("dispatch"))):
+    """Staff phones for this event, best first: free ones by distance from the event to their post (configs/site.yaml)."""
+    ev = hub.db.get_event(eid)
+    if not ev:
+        raise HTTPException(404, "no such event")
+    site = site_mod.load_site()
+    return {"place": site_mod.place_of_event(site, ev), "staff": site_mod.suggest_staff(site, ev, hub.db.staff_devices())}
 
 
 @app.get("/api/events/{eid}")
@@ -418,18 +441,50 @@ def event_action(eid: str, action: str, request: Request, body: ActionIn | None 
     return _do_event_action(hub, eid, action, actor, body or ActionIn())
 
 
-def _do_event_action(hub: Hub, eid: str, action: str, actor: str, body: ActionIn) -> dict:
-    """The one place an operator action is carried out (console and staff phone share it)."""
+def _do_event_action(hub: Hub, eid: str, action: str, actor: str, body: ActionIn, by_device: str | None = None) -> dict:
+    """The one place an operator action is carried out (console and staff phone share it). `by_device`: the staff phone
+    that acted. A dispatch with body.device_id goes to that phone: it is assigned, pushed and marked busy."""
+    target = None
+    if action == "dispatch" and body.device_id:
+        target = hub.db.staff_by_id(body.device_id)
+        if not target:
+            raise HTTPException(404, "no such staff phone")
     try:
-        row = ev_mod.act(hub.db, eid, action, actor, body.reason, body.note)
+        row = ev_mod.act(hub.db, eid, action, actor, body.reason, body.note,
+                         device_id=target["id"] if target else by_device)
     except ev_mod.EventError as e:
         raise HTTPException(e.status, e.message)
+    if target:
+        row = hub.db.update_event(eid, assigned_to=target["id"], assigned_ts=time.time())
+        hub.db.set_staff_status(target["id"], "busy")
+    elif action in ("resolve", "false_alarm") and row.get("assigned_to"):
+        hub.db.set_staff_status(row["assigned_to"], "available")   # the job is done: that steward is free again
     out = dict(row)
+    if target:
+        out["assigned"] = {"id": target["id"], "name": target["name"], "push": _push_assignment(hub, target, row)}
     if action == "dispatch":  # always an operator action; the system never dispatches by itself
         url = os.environ.get("HS_DISPATCH_WEBHOOK", "")
         out["webhook"] = ev_mod.post_webhook(url, ev_mod.dispatch_payload(row, actor)) if url else "no webhook configured"
         hub.db.audit(actor, "event_dispatch_webhook", f"{eid} {out['webhook']}")
     return out
+
+
+def _push_assignment(hub: Hub, device: dict, ev: dict) -> str:
+    """Tell exactly one staff phone that an event was sent to it (text only; the link opens that event on the phone)."""
+    title = f"Assigned to you: {ev_mod.META.get(ev['type'], (ev['type'],))[0]}"
+    place = site_mod.place_of_event(site_mod.load_site(), ev)
+    where = place["label"] if place else (ev["zone"] or ev["camera_id"])
+    body = f"{where} ({ev['camera_id']}). Open to accept."
+    if not device.get("push_sub"):
+        status = "no push (alerts not turned on for this phone)"
+    else:
+        from app.notify import _webpush
+        status = _webpush(device["push_sub"], title, body, url=f"/s/{device['token']}?e={ev['id']}", tag=f"assign-{ev['id']}")
+        if status == "expired":
+            hub.db.clear_staff_push(device["id"])
+    hub.db.add_phone_alert(device["id"], ev["id"], title, body, status if status in ("sent", "failed", "expired", "unconfigured") else "inbox")
+    hub.db.audit("system", "phone_assign", f"{ev['id']} {device['name']} {status}")
+    return status
 
 
 @app.get("/api/density")
@@ -674,11 +729,64 @@ def staff_feed(token: str, hub: Hub = Depends(get_hub)):
     d = hub.db.staff_by_token(token)
     if not d:
         raise HTTPException(404, "unknown link")
+    posts = site_mod.load_site()["posts"]
     return {"name": d["name"], "push": bool(d["push_sub"]), "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""),
-            "alerts": hub.db.list_phone_alerts(d["id"], 30)}
+            "alerts": hub.db.list_phone_alerts(d["id"], 30), "post": d.get("post"), "status": d.get("status") or "available",
+            "posts": [{"id": k, "label": v.get("label", k)} for k, v in posts.items()]}
 
 
-_PHONE_FIELDS = ("id", "type", "title", "meaning", "dispatch_label", "camera_id", "zone", "ts_alert", "status", "note", "handled_by")
+class PostIn(BaseModel):
+    post: str | None = Field(default=None, max_length=40)
+
+
+class StatusIn(BaseModel):
+    status: str = Field(pattern=r"^(available|busy)$")
+
+
+@app.post("/api/s/{token}/post")
+def staff_set_post(token: str, body: PostIn, hub: Hub = Depends(get_hub)):
+    """The steward says where they are posted (or scans the post's QR code, which opens /s/<token>?post=<id>)."""
+    d = hub.db.staff_by_token(token)
+    if not d:
+        raise HTTPException(404, "unknown link")
+    if body.post and body.post not in site_mod.load_site()["posts"]:
+        raise HTTPException(422, "unknown post")
+    hub.db.set_staff_post(d["id"], body.post or None)
+    hub.db.audit(f"phone:{d['name']}", "staff_post", body.post or "none")
+    return {"post": body.post or None}
+
+
+@app.post("/api/s/{token}/status")
+def staff_set_status(token: str, body: StatusIn, hub: Hub = Depends(get_hub)):
+    d = hub.db.staff_by_token(token)
+    if not d:
+        raise HTTPException(404, "unknown link")
+    hub.db.set_staff_status(d["id"], body.status)
+    hub.db.audit(f"phone:{d['name']}", "staff_status", body.status)
+    return {"status": body.status}
+
+
+@app.post("/api/s/{token}/events/{eid}/accept")
+def staff_accept(token: str, eid: str, hub: Hub = Depends(get_hub)):
+    """'On my way': the steward an event was sent to takes it (recorded for the handover report's response times)."""
+    d = hub.db.staff_by_token(token)
+    if not d:
+        raise HTTPException(404, "unknown link")
+    ev = hub.db.get_event(eid)
+    if not ev or ev.get("assigned_to") != d["id"]:
+        raise HTTPException(404, "this event was not sent to this phone")
+    if ev["status"] not in ev_mod.OPEN:
+        raise HTTPException(409, f"the event is already {ev['status']}")
+    if any(a["action"] == "accepted" for a in hub.db.event_actions([eid])):
+        return {"ok": True, "already": True}
+    hub.db.add_event_action(eid, "accepted", f"phone:{d['name']}", device_id=d["id"])
+    hub.db.set_staff_status(d["id"], "busy")
+    hub.db.audit(f"phone:{d['name']}", "event_accepted", eid)
+    return {"ok": True}
+
+
+_PHONE_FIELDS = ("id", "type", "title", "meaning", "dispatch_label", "camera_id", "zone", "ts_alert", "status", "note", "handled_by",
+                 "assigned_to")
 
 
 @app.get("/api/s/{token}/events")
@@ -686,8 +794,19 @@ def staff_events(token: str, hub: Hub = Depends(get_hub)):
     """Open safety events for a staff phone: text only (no snapshot, no box), same list the console shows."""
     if not hub.db.staff_by_token(token):
         raise HTTPException(404, "unknown link")
+    d = hub.db.staff_by_token(token)
     rows = [ev_mod.decorate(r) for r in hub.db.list_events("open", 40)]
-    return {"events": [{k: r.get(k) for k in _PHONE_FIELDS} for r in rows], "false_alarm_reasons": list(ev_mod.FALSE_ALARM_REASONS)}
+    accepted = {a["event_id"] for a in hub.db.event_actions([r["id"] for r in rows if r.get("assigned_to") == d["id"]])
+                if a["action"] == "accepted"}
+    out = []
+    for r in rows:
+        e = {k: r.get(k) for k in _PHONE_FIELDS}
+        e["mine"] = r.get("assigned_to") == d["id"]                  # sent to this phone: shown first, with "On my way"
+        e["assigned_to"] = None if e["mine"] or not r.get("assigned_to") else "another steward"   # no ids of other phones
+        e["accepted"] = r["id"] in accepted
+        out.append(e)
+    out.sort(key=lambda e: not e["mine"])
+    return {"events": out, "false_alarm_reasons": list(ev_mod.FALSE_ALARM_REASONS)}
 
 
 @app.post("/api/s/{token}/events/{eid}/{action}")
@@ -698,7 +817,9 @@ def staff_event_action(token: str, eid: str, action: str, body: ActionIn | None 
         raise HTTPException(404, "unknown link")
     if action not in ev_mod.ACTIONS or action not in ANALYTICS["roles"]["operator"]:
         raise HTTPException(404, f"action must be one of {', '.join(ev_mod.ACTIONS)}")
-    out = _do_event_action(hub, eid, action, f"phone:{d['name']}", body or ActionIn())
+    body = body or ActionIn()
+    body.device_id = None                       # a phone cannot send an event to another phone
+    out = _do_event_action(hub, eid, action, f"phone:{d['name']}", body, by_device=d["id"])
     return {k: out.get(k) for k in (*_PHONE_FIELDS, "webhook")}
 
 
@@ -762,6 +883,50 @@ def cases(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
                     "confirmed": c.get("confirmed", 0), "dismissed": c.get("dismissed", 0)})
     out.sort(key=lambda x: (x["last_ts"] is None, -(x["last_ts"] or 0)))
     return out
+
+
+@app.get("/api/cases/{pid}/trail")
+def case_trail(pid: str, hours: float = 6.0, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    """Where a watchlist person was seen, camera by camera, oldest first, with each camera's place on the site map."""
+    p = next((p for p in hub.watchlist.people() if p.id == pid), None)
+    if not p:
+        raise HTTPException(404, "no such person")
+    hours = max(0.25, min(hours, 72.0))
+    site = site_mod.load_site()
+    sightings = []
+    for a in hub.db.trail(pid, time.time() - hours * 3600):
+        place = site_mod.place_of_camera(site, a["camera"])
+        sightings.append({**a, "label": place["label"] if place else a["camera"],
+                          "x": place["x"] if place else None, "y": place["y"] if place else None})
+    hub.db.audit(actor, "view_trail", f"{pid} {p.name} hours={hours:g}")
+    return {"person": {"id": p.id, "name": p.name, "category": p.category.value, "case_id": p.case_id},
+            "hours": hours, "sightings": sightings, "map": site["map"],
+            "cameras": [{"id": k, "x": v["x"], "y": v["y"], "label": v.get("label", k)} for k, v in site["cameras"].items()]}
+
+
+@app.get("/api/site")
+def site_map(actor: str = Depends(need("view"))):
+    s = site_mod.load_site()
+    return {"map": s["map"], "cameras": s["cameras"], "posts": s["posts"], "zones": s["zones"]}
+
+
+@app.get("/api/handover")
+def handover(hours: float = 8.0, since: float | None = None, hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    """Shift handover: cases, events and response times, false alarms, open items, camera outages, staff activity."""
+    until = time.time()
+    since = since if since is not None else until - max(0.25, min(hours, 72.0)) * 3600
+    people = {p.id: {"name": p.name, "category": p.category.value, "case_id": p.case_id} for p in hub.watchlist.people()}
+    devices = {d["id"]: d["name"] for d in hub.db.staff_devices()}
+    report = build_handover(hub.db, people, since, until, devices)
+    report["festival"] = FESTIVAL
+    report["prepared_by"] = actor
+    hub.db.audit(actor, "handover_report", f"since={since:.0f}")
+    return report
+
+
+@app.get("/handover")
+def handover_page():
+    return FileResponse(ROOT / "static/handover.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/audit")

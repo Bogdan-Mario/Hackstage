@@ -801,6 +801,31 @@
     .alert { display: block; }
     .alert .actions { flex-direction: row; margin-top: 12px; }
   }
+  /* last-seen trail */
+  #trail { margin-bottom: 16px; }
+  #trail .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #trail .head h3 { margin: 0; color: #fff; }
+  #trail .head .grow { flex: 1; }
+  #trail .tl { display: grid; grid-template-columns: minmax(280px, 1.4fr) 1fr; gap: 16px; margin-top: 12px; }
+  @media (max-width: 900px) { #trail .tl { grid-template-columns: 1fr; } }
+  #trail svg { width: 100%; height: auto; background: #0f1a1f; border: 1px solid var(--line-hi); border-radius: 8px; }
+  #trail svg .cam { fill: #4b5563; } #trail svg .cam.seen { fill: var(--warn); } #trail svg .cam.last { fill: #f43f5e; }
+  #trail svg .lbl { fill: #cbd5e1; font: 9px system-ui, sans-serif; }
+  #trail svg .num { fill: #111; font: 700 8px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+  #trail svg .path { stroke: var(--warn); stroke-width: 2; fill: none; marker-end: url(#arrow); opacity: .85; }
+  #trail svg .pulse { fill: none; stroke: #f43f5e; stroke-width: 2; animation: pulse 1.6s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(3); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { #trail svg .pulse { animation: none; } }
+  #trail ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 420px; overflow: auto; }
+  #trail li { display: grid; grid-template-columns: 26px 64px 1fr; gap: 10px; align-items: center; background: var(--s2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+  #trail li .n { width: 22px; height: 22px; border-radius: 50%; background: var(--warn); color: #111; font-weight: 700; display: grid; place-items: center; font-size: 12px; }
+  #trail li img { width: 64px; height: 48px; object-fit: cover; border-radius: 4px; cursor: zoom-in; background: #000; }
+  #trail .headline { margin: 8px 0 0; font-size: 15px; }
+  /* dispatch to a staff phone */
+  .dispatch { display: inline-flex; gap: 0; }
+  .dispatch .btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .dispatch select { border-top-left-radius: 0; border-bottom-left-radius: 0; max-width: 190px; }
+  .assignee { color: var(--em-text); font-weight: 600; }
   .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 </style>
 </head>
@@ -821,6 +846,7 @@
     <div class="chip" title="Faces are compared in memory and discarded. Only matches are kept."><b id="s-faces">0</b><span>faces checked · <u>0 bystanders stored</u></span></div>
   </div>
   <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-txt">connecting…</span></div>
+  <button class="btn small" id="handover-btn" type="button" title="A printable summary of the last hours for the next shift">Handover report</button>
   <button class="btn small" id="help-btn" type="button">How it works</button>
   <details class="settings">
     <summary class="btn small">Settings</summary>
@@ -893,7 +919,8 @@
 
   <!-- ============ CASES ============ -->
   <section class="view" id="view-cases" role="tabpanel" aria-labelledby="tab-cases">
-    <p class="lead">One card per person on the watchlist, showing where they were last seen. Use this to answer “where was this person last?” at a glance.</p>
+    <p class="lead">One card per person on the watchlist, showing where they were last seen. Use this to answer “where was this person last?” at a glance. “Trail” shows every sighting on the site map, in order.</p>
+    <div class="card" id="trail" hidden></div>
     <div class="grid" id="cases"></div>
   </section>
 
@@ -1347,10 +1374,82 @@ async function loadCases() {
       return el('div', { class: 'card' },
         el('div', { class: 'pcard' }, img, el('div', { class: 'info' }, el('b', {}, c.name), pill(c.category), c.case_id ? el('div', { class: 'mute mono', style: 'margin-top:4px' }, 'Case ' + c.case_id) : '')),
         el('p', { style: 'margin-top:12px' }, c.last_ts ? el('span', {}, 'Last seen ', el('b', { style: 'color:var(--ok-text)' }, ago(c.last_ts)), ` on ${c.last_camera}`) : el('span', { class: 'mute' }, 'Not seen yet')),
-        el('p', { class: 'mute mono', style: 'margin-top:4px' }, `${c.sightings} sighting(s) · ${c.confirmed} confirmed · ${c.pending} waiting · ${c.dismissed} dismissed`));
+        el('p', { class: 'mute mono', style: 'margin-top:4px' }, `${c.sightings} sighting(s) · ${c.confirmed} confirmed · ${c.pending} waiting · ${c.dismissed} dismissed`),
+        c.sightings ? el('button', { class: 'btn small', type: 'button', style: 'margin-top:8px', onclick: () => showTrail(c.id) }, 'Trail') : '');
     }));
+    if (trailFor && !$('#trail').hidden) showTrail(trailFor, true);   // keep an open trail current
   } catch (e) { box.replaceChildren(el('div', { class: 'empty err', style: 'grid-column:1/-1' }, e.message)); }
 }
+
+/* ---------- last-seen trail ---------- */
+let trailFor = null, trailHours = 6;
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs = {}, ...kids) { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e; }
+function trailMap(t) {
+  const W = t.map.width_m, H = t.map.height_m, pad = 12;
+  const order = new Map();                           // camera -> visit numbers, in order
+  t.sightings.forEach((s, i) => { if (s.x != null) (order.get(s.camera) || order.set(s.camera, []).get(s.camera)).push(i + 1); });
+  const last = t.sightings.length ? t.sightings[t.sightings.length - 1] : null;
+  const root = svg('svg', { viewBox: `${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}`, role: 'img', 'aria-label': `Site map with ${order.size} cameras where ${t.person.name} was seen` },
+    svg('defs', {}, svg('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' }, svg('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#c28d2c' }))),
+    svg('rect', { x: 0, y: 0, width: W, height: H, rx: 6, fill: '#13242b', stroke: '#2f4650' }),
+    svg('text', { x: 4, y: H - 4, class: 'lbl' }, t.map.name || ''));
+  // one segment per move between cameras (repeat sightings on the same camera add no line)
+  const pts = t.sightings.filter((s) => s.x != null);
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if (a.camera === b.camera) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, r = 8;   // stop at the pin's edge
+    root.append(svg('line', { class: 'path', x1: a.x + dx / d * r, y1: a.y + dy / d * r, x2: b.x - dx / d * r, y2: b.y - dy / d * r }));
+  }
+  for (const c of t.cameras) {
+    const visits = order.get(c.id), isLast = last && last.camera === c.id;
+    root.append(svg('circle', { cx: c.x, cy: c.y, r: visits ? 7 : 4, class: 'cam' + (visits ? ' seen' : '') + (isLast ? ' last' : '') }, svg('title', {}, c.label)));
+    if (isLast) root.append(svg('circle', { cx: c.x, cy: c.y, r: 7, class: 'pulse' }));
+    if (visits) root.append(svg('text', { x: c.x, y: c.y, class: 'num' }, String(visits[visits.length - 1])));
+    root.append(svg('text', { x: c.x + 10, y: c.y + 3, class: 'lbl' }, c.label));
+  }
+  return root;
+}
+async function showTrail(pid, quiet = false) {
+  const box = $('#trail');
+  trailFor = pid;
+  try {
+    const t = await api(`/api/cases/${enc(pid)}/trail?hours=${trailHours}`);
+    const s = t.sightings, last = s[s.length - 1];
+    const prevCam = last ? [...s].reverse().find((x) => x.camera !== last.camera) : null;
+    const hours = el('select', { 'aria-label': 'How far back' }, ...[1, 3, 6, 12, 24].map((h) => el('option', { value: String(h) }, `last ${h} h`)));
+    hours.value = String(trailHours);
+    hours.onchange = () => { trailHours = +hours.value; showTrail(pid); };
+    const close = el('button', { class: 'btn small', type: 'button', 'aria-label': 'Close trail' }, '✕');
+    close.onclick = () => { box.hidden = true; trailFor = null; };
+    const list = el('ol', {}, ...s.slice().reverse().map((x, j) => {
+      const n = s.length - j;
+      const img = el('img', { src: `/api/alerts/${enc(x.id)}/snapshot.jpg?${q()}`, alt: `Sighting ${n} on ${x.label}`, loading: 'lazy' });
+      img.onclick = () => window.open(img.src, '_blank', 'noopener');
+      img.onerror = () => img.replaceWith(el('div', { class: 'ph' }, '–'));
+      return el('li', {}, el('span', { class: 'n' }, String(n)), img,
+        el('div', {}, el('b', { style: 'color:#fff' }, x.label), el('span', { class: 'mute' }, ` · ${x.camera}`),
+          el('div', { class: 'mute mono' }, `${clock(x.ts)} (${ago(x.ts)}) · ${Math.round(x.score * 100)}% · ${x.status === 'confirmed' ? 'confirmed' : 'not checked yet'}`)));
+    }));
+    box.replaceChildren(
+      el('div', { class: 'head' }, el('h3', {}, `Trail: ${t.person.name}`), pill(t.person.category), t.person.case_id ? el('span', { class: 'mute mono' }, 'Case ' + t.person.case_id) : '', el('span', { class: 'grow' }), hours, close),
+      last ? el('p', { class: 'headline' }, 'Last seen ', el('b', { style: 'color:var(--ok-text)' }, ago(last.ts)), ` at ${last.label} (${last.camera})`, prevCam ? `, coming from ${prevCam.label}.` : '.')
+        : el('p', { class: 'mute' }, `No sightings in the last ${trailHours} h (dismissed ones are left out).`),
+      s.length ? el('div', { class: 'tl' }, trailMap(t), list) : '',
+      el('p', { class: 'mute', style: 'margin:8px 0 0;font-size:12px' }, 'Sightings an operator dismissed as “not them” are left out. Unchecked ones are possible matches, not proof.'));
+    box.hidden = false;
+    if (!quiet) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) { if (!quiet) toast('Cannot load the trail: ' + e.message, 'bad'); }
+}
+
+/* ---------- handover report ---------- */
+$('#handover-btn').onclick = () => {
+  const h = prompt('Handover report for the last how many hours?', '8');
+  if (h === null) return;
+  const hours = Math.max(0.25, Math.min(72, parseFloat(h) || 8));
+  window.open(`/handover?hours=${hours}`, '_blank', 'noopener');
+};
 
 /* ---------- find a person ---------- */
 const videoInfo = new Map();
@@ -1448,8 +1547,11 @@ let me = { role: 'admin', can: [], false_alarm_reasons: [] }, meLoaded = false;
 function eventCard(e) {
   const can = (p) => me.can.includes(p);
   const act = async (a, body = {}) => {
-    try { await api(`/api/events/${enc(e.id)}/${a}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); loadSafety(); }
-    catch (x) { toast(x.message, 'bad'); }
+    try {
+      const r = await api(`/api/events/${enc(e.id)}/${a}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (r && r.assigned) toast(`Sent to ${r.assigned.name}: ${r.assigned.push === 'sent' ? 'their phone was alerted' : r.assigned.push}`, r.assigned.push === 'sent' ? 'ok' : 'warn', 7000);
+      loadSafety();
+    } catch (x) { toast(x.message, 'bad'); }
   };
   const btn = (label, a, cls = '') => el('button', { class: 'btn small ' + cls, type: 'button', onclick: () => act(a) }, label);
   const reasons = el('select', { 'aria-label': 'Reason for false alarm' }, el('option', { value: '' }, 'False alarm because…'), ...me.false_alarm_reasons.map((r) => el('option', { value: r }, r.replace(/_/g, ' '))));
@@ -1460,12 +1562,27 @@ function eventCard(e) {
     el('dl', { class: 'facts' }, el('dt', {}, 'Where'), el('dd', {}, e.zone && e.zone !== e.camera_id ? `${e.zone} (${e.camera_id})` : e.camera_id),
       el('dt', {}, 'When'), el('dd', {}, `${clock(e.ts_alert)}, ${ago(e.ts_alert)}`),
       ...(e.type.startsWith('report_') ? [el('dt', {}, 'Source'), el('dd', {}, 'Guest report, not seen by a camera')] : [el('dt', {}, 'Sure'), el('dd', {}, `${Math.round((e.confidence || 0) * 100)}%`)]),
-      el('dt', {}, 'Status'), el('dd', {}, STATUS_WORDS[e.status] || e.status)),
+      el('dt', {}, 'Status'), el('dd', {}, STATUS_WORDS[e.status] || e.status, e.assigned_name ? el('span', { class: 'assignee' }, ` · sent to ${e.assigned_name}`) : '')),
     e.note ? el('div', { class: 'mute' }, e.note) : '', snap,
     el('div', { class: 'row' },
       e.status === 'new' && can('acknowledge') ? btn('Acknowledge', 'acknowledge') : '',
-      ['new', 'acknowledged'].includes(e.status) && can('dispatch') ? btn(e.dispatch_label || 'Dispatch', 'dispatch', 'primary') : '',
+      ['new', 'acknowledged'].includes(e.status) && can('dispatch') ? dispatchControl(e, act) : '',
       can('resolve') ? btn('Resolve', 'resolve', 'ok') : '', can('false_alarm') && e.status !== 'dispatched' ? reasons : ''));
+}
+// Dispatch: send the nearest free steward's phone (configs/site.yaml), pick another one, or dispatch without a phone.
+function dispatchControl(e, act) {
+  const staff = e.staff || [], free = staff.filter((s) => s.status === 'available');
+  const label = (s) => `${s.name}${s.post_label ? ` (${s.post_label}${s.distance_m != null ? `, ${s.distance_m} m` : ''})` : ' (post unknown)'}${s.status !== 'available' ? ' · busy' : ''}`;
+  const best = free[0];
+  if (!staff.length) return el('button', { class: 'btn small primary', type: 'button', onclick: () => act('dispatch') }, e.dispatch_label || 'Dispatch');
+  const main = el('button', { class: 'btn small primary', type: 'button', title: e.dispatch_label || 'Dispatch' },
+    best ? `Send ${best.name}${best.distance_m != null ? ` (${best.distance_m} m)` : ''}` : (e.dispatch_label || 'Dispatch'));
+  main.onclick = () => act('dispatch', best ? { device_id: best.id } : {});
+  const other = el('select', { 'aria-label': 'Send someone else' }, el('option', { value: '' }, 'or send…'),
+    ...staff.filter((s) => s !== best).map((s) => el('option', { value: s.id }, label(s))),
+    el('option', { value: '-' }, 'Dispatch without a phone'));
+  other.onchange = () => { if (other.value) act('dispatch', other.value === '-' ? {} : { device_id: other.value }); };
+  return el('span', { class: 'dispatch' }, main, other);
 }
 function eventGroup(list) {
   const card = eventCard(list[0]);                       // newest first from the API
