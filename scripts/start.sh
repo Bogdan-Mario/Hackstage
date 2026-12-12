@@ -2,7 +2,7 @@
 # Start the Hackstage demo with one command.
 #
 #   scripts/start.sh python  [options]   bare-metal Python: makes .venv (Python 3.11), installs requirements, runs uvicorn
-#   scripts/start.sh docker  [options]   container: builds hackstage:demo if missing, docker/podman compose up
+#   scripts/start.sh docker  [options]   container: pulls the image from ghcr.io (or builds it), docker/podman compose up
 #   scripts/start.sh stop                stops whatever this script started (Python process and/or containers)
 #   scripts/start.sh status              is the app answering, and which cameras run
 #   scripts/start.sh logs                follow the log (Python run) or the container log
@@ -19,9 +19,12 @@
 #   --intel         install the OpenVINO build of onnxruntime (Intel GPU / NPU); default: when one is found
 #   --no-intel      keep the plain CPU build of onnxruntime
 # Options (docker only):
-#   --build         rebuild the image (it is built from the COMMITTED files: commit your changes first)
+#   --pull          pull the newest published image (default: pull only when there is no image here yet)
+#   --build         build the image here instead (from the COMMITTED files: commit your changes first)
 #   --reset         wipe the containers' data volume first (fresh database)
-#   --intel         build and run the Intel iGPU image (hackstage:intel, OpenVINO) instead of the CPU one
+#   --intel         run the Intel iGPU image (:latest-intel, OpenVINO) instead of the CPU one
+# The images are private packages: pulling needs `docker login ghcr.io` (see docker-compose.yml); if the pull fails the
+# script builds the image here. HS_IMAGE / HS_IMAGE_INTEL pick another image or tag.
 #
 # Any HS_* variable already set in your shell wins over the defaults below (e.g. HS_TOKEN_ADMIN=secret scripts/start.sh python).
 # Works on Linux, macOS and Git Bash on Windows.
@@ -32,7 +35,9 @@ cd "$ROOT"
 RUN_DIR="data/run"
 PID_FILE="$RUN_DIR/hackstage.pid"
 LOG_FILE="$RUN_DIR/server.log"
-IMAGE="hackstage:demo"
+HS_IMAGE="${HS_IMAGE:-ghcr.io/bogdan-mario/hackstage:latest}"          # docker-compose.yml reads the same two variables
+HS_IMAGE_INTEL="${HS_IMAGE_INTEL:-ghcr.io/bogdan-mario/hackstage:latest-intel}"
+export HS_IMAGE HS_IMAGE_INTEL
 
 say()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -200,24 +205,32 @@ find_engine() {
 }
 
 cmd_docker() {
-  local port=8765 build=0 reset=0 seed=1 intel=0
+  local port=8765 build=0 pull=0 reset=0 seed=1 intel=0
   while [[ $# -gt 0 ]]; do
     case $1 in
       --port) port=${2:?--port needs a number}; shift ;;
-      --build) build=1 ;; --reset) reset=1 ;; --no-seed) seed=0 ;; --intel) intel=1 ;;
+      --build) build=1 ;; --pull) pull=1 ;; --reset) reset=1 ;; --no-seed) seed=0 ;; --intel) intel=1 ;;
       -h|--help) usage ;; *) die "unknown option: $1 (see scripts/start.sh --help)" ;;
     esac
     shift
   done
   find_engine
   export HS_PORT=$port
-  local image=$IMAGE service=app accel=cpu profile=()
+  local image=$HS_IMAGE service=app accel=cpu profile=()
   if [[ "$intel" == 1 ]]; then
-    image=hackstage:intel service=app-intel accel=intel profile=(--profile intel)
+    image=$HS_IMAGE_INTEL service=app-intel accel=intel profile=(--profile intel)
     [[ -e /dev/dri/renderD128 ]] || die "--intel needs an Intel GPU at /dev/dri/renderD128"
     RENDER_GID="$(stat -c %g /dev/dri/renderD128)"; export RENDER_GID
   fi
-  if [[ "$build" == 1 ]] || ! $ENGINE image inspect "$image" >/dev/null 2>&1; then
+  if [[ "$build" == 0 ]] && { [[ "$pull" == 1 ]] || ! $ENGINE image inspect "$image" >/dev/null 2>&1; }; then
+    say "pulling $image"
+    if ! $ENGINE pull "$image"; then
+      [[ "$pull" == 1 ]] && die "could not pull $image (log in first: see the top of docker-compose.yml)"
+      warn "could not pull $image (private package: log in to ghcr.io, see docker-compose.yml); building it here instead"
+      build=1
+    fi
+  fi
+  if [[ "$build" == 1 ]]; then
     [[ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]] && \
       warn "you have uncommitted changes: the image is built from the last COMMIT, so they will not be in it"
     say "building $image with $ENGINE from the committed files (a few minutes the first time)"

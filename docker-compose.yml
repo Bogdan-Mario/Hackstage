@@ -1,17 +1,24 @@
 # One-command demo with Docker or Podman. Easiest: scripts/start.sh docker   (add --intel for an Intel iGPU)
+#
+# The images are published by CI to GitHub's registry as PRIVATE packages (the demo data is CC BY-NC with real faces):
+#   ghcr.io/bogdan-mario/hackstage:latest        CPU image, newest main
+#   ghcr.io/bogdan-mario/hackstage:latest-intel  Intel iGPU / NPU image (OpenVINO)
+# Pulling needs a GitHub login with read access to the repository, once per machine:
+#   gh auth token | docker login ghcr.io -u <your GitHub user> --password-stdin   (the token needs the read:packages scope:
+#   gh auth refresh -s read:packages)
 # By hand:
-#   sh scripts/build_image.sh                 # builds hackstage:demo from the committed files (data included)
-#   docker compose up -d app                  # then open http://localhost:8765 (first start downloads the face model, ~280 MB)
+#   docker compose up -d app                  # pulls the image (or builds it here: docker compose build app); open http://localhost:8765
 #   docker compose run --rm seed-groups       # once the app is healthy: friend groups for the demo
 # Intel iGPU instead of the CPU (needs /dev/dri):
-#   docker build --build-arg ACCEL=intel -t hackstage:intel .  &&  RENDER_GID=$(stat -c %g /dev/dri/renderD128) docker compose --profile intel up -d app-intel
+#   RENDER_GID=$(stat -c %g /dev/dri/renderD128) docker compose --profile intel up -d app-intel
 # Reset everything: docker compose --profile intel down -v
 #
-# Settings: HS_PORT (default 8765), HS_MEM_LIMIT (default 4g), RENDER_GID (group of /dev/dri/renderD128, for app-intel).
+# Settings: HS_PORT (default 8765), HS_MEM_LIMIT (default 4g), RENDER_GID (group of /dev/dri/renderD128, for app-intel),
+#           HS_IMAGE / HS_IMAGE_INTEL (another image or tag, e.g. ghcr.io/bogdan-mario/hackstage:sha-1a2b3c4 or a local build).
 
 x-app: &app
-  image: hackstage:demo
-  build:
+  image: ${HS_IMAGE:-ghcr.io/bogdan-mario/hackstage:latest}
+  build:                               # used by `docker compose build` when you want a local image instead
     context: .
     args: { ACCEL: cpu }
   ports: ["${HS_PORT:-8765}:8765"]
@@ -43,7 +50,7 @@ services:
 
   app-intel:                           # the same app on an Intel iGPU (OpenVINO); run it instead of `app`, not next to it
     <<: *app
-    image: hackstage:intel
+    image: ${HS_IMAGE_INTEL:-ghcr.io/bogdan-mario/hackstage:latest-intel}
     build:
       context: .
       args: { ACCEL: intel }
@@ -55,7 +62,7 @@ services:
         aliases: [app]                 # seed-groups finds it under the same name
 
   seed-groups:                         # one-off: run it once the app is healthy (scripts/start.sh docker does)
-    image: hackstage:demo
+    image: ${HS_IMAGE:-ghcr.io/bogdan-mario/hackstage:latest}
     profiles: ["setup"]
     entrypoint: ["python", "scripts/seed_groups.py", "http://app:8765", "/opt/seed/data/chokepoint/id"]
     read_only: true
