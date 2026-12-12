@@ -1,0 +1,808 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hackstage – Festival Safety Console</title>
+<style>
+  :root {
+    --bg:#0b0f17; --s1:#121826; --s2:#182034; --s3:#1f2a42; --line:#263149;
+    --text:#e9eef7; --mute:#93a0b8; --accent:#5b8cff; --ok:#34d399; --warn:#fbbf24; --bad:#fb7185;
+    --r:12px; --shadow:0 6px 24px rgba(0,0,0,.35);
+  }
+  * { box-sizing:border-box; }
+  html,body { height:100%; }
+  body { margin:0; font:14px/1.5 system-ui,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  button,input,select { font:inherit; color:inherit; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  [hidden] { display:none !important; }
+  h1,h2,h3,p { margin:0; }
+
+  /* ---------- top bar ---------- */
+  .top { display:flex; align-items:center; gap:18px; padding:10px 20px; background:var(--s1); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; flex-wrap:wrap; }
+  .brand { display:flex; align-items:center; gap:10px; }
+  .logo { width:32px; height:32px; border-radius:9px; background:linear-gradient(135deg,#5b8cff,#a78bfa); display:grid; place-items:center; font-weight:800; }
+  .brand h1 { font-size:16px; line-height:1.1; }
+  .brand small { color:var(--mute); font-size:11px; display:block; }
+  .stats { display:flex; gap:8px; flex-wrap:wrap; flex:1; }
+  .chip { background:var(--s2); border:1px solid var(--line); border-radius:999px; padding:4px 12px; display:flex; gap:7px; align-items:baseline; }
+  .chip b { font-size:15px; }
+  .chip span { color:var(--mute); font-size:12px; }
+  .chip.alertchip.on { border-color:var(--bad); background:rgba(251,113,133,.12); animation:pulse 1.8s infinite; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 4px rgba(251,113,133,.18); } }
+  .conn { font-size:12px; color:var(--mute); display:flex; gap:6px; align-items:center; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--mute); display:inline-block; }
+  .dot.ok { background:var(--ok); box-shadow:0 0 8px var(--ok); } .dot.bad { background:var(--bad); }
+  details.settings { position:relative; }
+  details.settings summary { list-style:none; cursor:pointer; }
+  details.settings .pop { position:absolute; right:0; top:38px; background:var(--s2); border:1px solid var(--line); border-radius:var(--r); padding:14px; width:260px; box-shadow:var(--shadow); display:grid; gap:8px; z-index:30; }
+
+  /* ---------- buttons / inputs ---------- */
+  .btn { background:var(--s2); border:1px solid var(--line); border-radius:9px; padding:7px 14px; cursor:pointer; font-weight:600; transition:filter .15s, transform .05s; }
+  .btn:hover { filter:brightness(1.25); } .btn:active { transform:translateY(1px); }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#06122e; }
+  .btn.ok { background:rgba(52,211,153,.14); border-color:var(--ok); color:var(--ok); }
+  .btn.no { background:transparent; color:var(--mute); }
+  .btn.danger { border-color:var(--bad); color:var(--bad); background:rgba(251,113,133,.1); }
+  .btn.small { padding:3px 10px; font-size:12px; }
+  .btn:disabled { opacity:.5; cursor:not-allowed; }
+  input[type=text],input[type=password],input[type=number],select { width:100%; background:var(--bg); border:1px solid var(--line); border-radius:9px; padding:8px 10px; }
+  label.f { display:grid; gap:4px; font-size:12px; color:var(--mute); }
+
+  /* ---------- nav ---------- */
+  nav.tabs { display:flex; gap:4px; padding:10px 20px 0; border-bottom:1px solid var(--line); overflow-x:auto; }
+  nav.tabs button { background:none; border:none; border-bottom:3px solid transparent; padding:10px 16px; color:var(--mute); cursor:pointer; font-weight:600; white-space:nowrap; }
+  nav.tabs button[aria-selected=true] { color:var(--text); border-bottom-color:var(--accent); }
+  nav.tabs .badge { background:var(--bad); color:#2b0510; border-radius:999px; padding:0 7px; font-size:11px; margin-left:6px; font-weight:800; }
+  main { padding:18px 20px 40px; max-width:1500px; margin:0 auto; }
+  .view { display:none; } .view.on { display:block; }
+
+  /* ---------- cards & misc ---------- */
+  .card { background:var(--s1); border:1px solid var(--line); border-radius:var(--r); padding:16px; }
+  .title { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--mute); margin-bottom:10px; font-weight:700; }
+  .lead { color:var(--mute); margin-bottom:14px; max-width:70ch; }
+  .empty { border:2px dashed var(--line); border-radius:var(--r); padding:28px; text-align:center; color:var(--mute); }
+  .empty b { color:var(--text); display:block; margin-bottom:4px; font-size:15px; }
+  .pill { display:inline-block; border-radius:999px; padding:1px 10px; font-size:11px; font-weight:800; letter-spacing:.4px; text-transform:uppercase; }
+  .pill.missing { background:rgba(251,191,36,.16); color:var(--warn); border:1px solid rgba(251,191,36,.5); }
+  .pill.suspect { background:rgba(251,113,133,.16); color:var(--bad); border:1px solid rgba(251,113,133,.5); }
+  .mute { color:var(--mute); } .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .err { color:var(--bad); }
+
+  /* ---------- how it works ---------- */
+  .how { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:16px; background:linear-gradient(135deg,rgba(91,140,255,.12),rgba(167,139,250,.08)); border-color:rgba(91,140,255,.4); position:relative; }
+  .how .step { display:flex; gap:10px; }
+  .how .n { flex:none; width:28px; height:28px; border-radius:50%; background:var(--accent); color:#06122e; display:grid; place-items:center; font-weight:800; }
+  .how b { display:block; } .how p { color:var(--mute); font-size:13px; }
+  .how .priv { grid-column:1/-1; border-top:1px solid var(--line); padding-top:10px; color:var(--mute); font-size:12px; }
+  .how .x { position:absolute; right:10px; top:8px; }
+
+  /* ---------- live view ---------- */
+  .live { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(360px,1fr); gap:16px; align-items:start; }
+  .cams { display:grid; gap:14px; }
+  .cam { background:var(--s1); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; }
+  .cam .bar { display:flex; align-items:center; gap:8px; padding:8px 12px; }
+  .cam .bar b { flex:1; }
+  .cam img { width:100%; display:block; background:#000; min-height:160px; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--mute); padding:8px 12px; border-top:1px solid var(--line); }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  details.add { margin-bottom:12px; }
+  details.add summary { cursor:pointer; color:var(--accent); font-weight:600; }
+  .addform { display:grid; grid-template-columns:1fr 2fr auto; gap:8px; margin-top:10px; align-items:end; }
+  .presets { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  .filters { display:flex; gap:6px; margin-bottom:12px; }
+  .filters button { border-radius:999px; }
+  .filters button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:rgba(91,140,255,.12); }
+
+  .alerts { display:grid; gap:12px; max-height:calc(100vh - 230px); overflow:auto; padding-right:4px; }
+  .alert { background:var(--s1); border:1px solid var(--line); border-left:5px solid var(--warn); border-radius:var(--r); padding:12px; }
+  .alert.suspect { border-left-color:var(--bad); }
+  .alert.reviewed { opacity:.75; padding:9px 12px; }
+  .alert.new { animation:newflash 1.2s ease-out 3; }
+  @keyframes newflash { from { box-shadow:0 0 0 4px rgba(251,113,133,.55); } to { box-shadow:0 0 0 0 transparent; } }
+  .alert .head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  .alert .head .when { margin-left:auto; color:var(--mute); font-size:12px; }
+  .compare { display:grid; grid-template-columns:1fr 26px 1fr; gap:6px; align-items:center; max-width:420px; margin:0 auto; }
+  .compare figure { margin:0; text-align:center; }
+  .compare img,.compare .ph { width:100%; aspect-ratio:1; object-fit:cover; border-radius:10px; background:#000; border:1px solid var(--line); display:grid; place-items:center; color:var(--mute); font-size:11px; }
+  .compare figcaption { font-size:11px; color:var(--mute); margin-top:3px; }
+  .compare .vs { text-align:center; color:var(--mute); font-size:18px; }
+  .meter { height:7px; background:var(--s3); border-radius:99px; overflow:hidden; margin:10px 0 2px; }
+  .meter i { display:block; height:100%; border-radius:99px; }
+  .strength { font-size:12px; font-weight:700; }
+  .actions { display:flex; gap:8px; margin-top:10px; }
+  .actions .btn { flex:1; padding:9px; }
+  .verdict { font-weight:700; font-size:12px; }
+  .verdict.confirmed { color:var(--ok); } .verdict.dismissed { color:var(--mute); }
+  .reviewed .compare,.reviewed .meter,.reviewed .actions,.reviewed .idcheck { display:none; }
+
+  /* ---------- grids ---------- */
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:14px; }
+  .pcard { display:flex; gap:12px; align-items:center; }
+  .pcard img,.pcard .ph { width:64px; height:64px; border-radius:10px; object-fit:cover; background:#000; border:1px solid var(--line); flex:none; }
+  .pcard .info { flex:1; min-width:0; } .pcard .info b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* ---------- ID card (watchlist) ---------- */
+  .idcard { background:var(--s1); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; display:flex; flex-direction:column; }
+  .idcard .band { background:linear-gradient(90deg,#ff8a3d,#ffc857 55%,#4cc9f0); color:#1a1205; font-weight:800; font-size:11px; letter-spacing:1.2px; text-transform:uppercase; padding:5px 12px; display:flex; justify-content:space-between; }
+  .idcard .body { display:flex; gap:12px; padding:12px; }
+  .idcard .photo,.idcard .ph { width:88px; height:112px; border-radius:8px; object-fit:cover; background:#000; border:1px solid var(--line); flex:none; }
+  .idcard .who { flex:1; min-width:0; display:grid; gap:4px; align-content:start; }
+  .idcard .who b { font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .idcard dl { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin:4px 0 0; font-size:12px; }
+  .idcard dt { color:var(--mute); } .idcard dd { margin:0; } .idcard dd.none { color:var(--mute); opacity:.6; }
+  .idcard .foot { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px; border-top:1px solid var(--line); }
+  .attrrow { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
+  /* ---------- safety events ---------- */
+  .evt { border-left:4px solid var(--warn); }
+  .evt.new { border-left-color:var(--bad); }
+  .evt .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+  .evt h4 { margin:0 0 4px; font-size:15px; }
+  .hcam { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #2a3340; font-size:13px; }
+  .hcam.off b { color:var(--bad); }
+  /* ---------- friend groups ---------- */
+  a.btn { text-decoration:none; color:var(--text); display:inline-block; }
+  .mrow { display:grid; grid-template-columns:1fr 1fr auto; gap:6px; align-items:center; }
+  .group .ghead { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px; }
+  .group .ghead b { font-size:16px; }
+  .members { display:grid; gap:8px; }
+  .member { display:grid; grid-template-columns:44px 1fr auto auto; gap:10px; align-items:center; }
+  .member .av { width:44px; height:44px; border-radius:50%; object-fit:cover; object-position:50% 18%; background:var(--s3); border:2px solid var(--line); display:grid; place-items:center; font-weight:800; color:var(--mute); }
+  .mname { min-width:0; display:flex; flex-wrap:wrap; gap:2px 6px; align-items:center; }
+  .mname b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tag { font-size:10px; font-weight:800; letter-spacing:.4px; text-transform:uppercase; border:1px solid rgba(251,191,36,.5); color:var(--warn); border-radius:999px; padding:0 7px; }
+  .tag.ok { border-color:rgba(52,211,153,.5); color:var(--ok); }
+  /* what the camera could confirm about the ID card */
+  .idcheck { margin-top:10px; border:1px solid var(--line); border-radius:10px; padding:8px 10px; font-size:12px; display:grid; gap:3px; background:var(--s2); }
+  .idcheck.differs { border-color:var(--warn); background:rgba(251,191,36,.1); }
+  .idcheck .ok { color:var(--ok); } .idcheck .warn { color:var(--warn); font-weight:700; } .idcheck .dim { color:var(--mute); }
+  .two { display:grid; grid-template-columns:minmax(300px,380px) 1fr; gap:16px; align-items:start; }
+  .radios { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .radios label { border:1px solid var(--line); border-radius:10px; padding:9px; cursor:pointer; display:grid; gap:2px; font-size:12px; color:var(--mute); }
+  .radios input { position:absolute; opacity:0; }
+  .radios label:has(input:checked) { border-color:var(--accent); background:rgba(91,140,255,.12); color:var(--text); }
+  .radios label b { color:var(--text); font-size:13px; }
+  .previews { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+  .previews img { width:56px; height:56px; object-fit:cover; border-radius:8px; border:1px solid var(--line); }
+  form.stack { display:grid; gap:12px; }
+
+  /* ---------- find person ---------- */
+  .steps { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+  .steps h3 { font-size:14px; margin-bottom:8px; display:flex; gap:8px; align-items:center; }
+  .steps h3 .n { width:22px; height:22px; border-radius:50%; background:var(--accent); color:#06122e; display:grid; place-items:center; font-size:12px; font-weight:800; }
+  .banner { border-radius:var(--r); padding:12px 16px; margin:16px 0 10px; background:rgba(52,211,153,.1); border:1px solid rgba(52,211,153,.4); }
+  .banner.none { background:var(--s2); border-color:var(--line); }
+  .timeline { position:relative; height:34px; background:var(--s2); border:1px solid var(--line); border-radius:9px; margin:8px 0 4px; overflow:hidden; }
+  .timeline .mk { position:absolute; top:4px; bottom:4px; min-width:8px; background:var(--accent); border-radius:5px; cursor:pointer; border:none; padding:0; }
+  .timeline .mk:hover { filter:brightness(1.3); }
+  .scale { display:flex; justify-content:space-between; font-size:11px; color:var(--mute); }
+  .sight { display:flex; gap:12px; align-items:center; padding:10px; background:var(--s1); border:1px solid var(--line); border-radius:var(--r); margin-top:8px; }
+  .sight img { width:64px; height:64px; border-radius:10px; object-fit:cover; background:#000; }
+  .sight .info { flex:1; }
+  video.player { width:100%; border-radius:var(--r); background:#000; margin-top:10px; max-height:420px; }
+  progress { width:100%; height:10px; accent-color:var(--accent); margin-top:10px; }
+
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--mute); font-size:12px; text-transform:uppercase; letter-spacing:.8px; }
+
+  /* ---------- toasts ---------- */
+  #toasts { position:fixed; right:16px; bottom:16px; display:grid; gap:8px; z-index:50; width:min(360px,90vw); }
+  .toast { background:var(--s3); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; padding:10px 14px; box-shadow:var(--shadow); animation:slide .25s ease-out; }
+  .toast.ok { border-left-color:var(--ok); } .toast.bad { border-left-color:var(--bad); } .toast.warn { border-left-color:var(--warn); }
+  @keyframes slide { from { transform:translateX(30px); opacity:0; } }
+  @media (max-width:1050px) { .live,.two,.steps,.how { grid-template-columns:1fr; } .alerts { max-height:none; } .addform { grid-template-columns:1fr; } }
+  @media (prefers-reduced-motion:reduce) { * { animation:none !important; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><div class="logo">H</div><div><h1>Hackstage</h1><small>Festival safety console</small></div></div>
+  <div class="stats" aria-live="polite">
+    <div class="chip" title="Cameras that are currently working"><b id="s-cams">–</b><span>cameras online</span></div>
+    <div class="chip" title="People security is looking for"><b id="s-watch">–</b><span>on watchlist</span></div>
+    <div class="chip alertchip" id="chip-alerts" title="Possible matches waiting for a person to check them"><b id="s-pending">0</b><span>alerts to check</span></div>
+    <div class="chip" title="Faces are compared in memory and discarded. Only matches are kept."><b id="s-faces">0</b><span>faces checked · <u>0 bystanders stored</u></span></div>
+  </div>
+  <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-txt">connecting…</span></div>
+  <button class="btn small" id="help-btn" type="button">How it works</button>
+  <details class="settings">
+    <summary class="btn small">Settings</summary>
+    <div class="pop">
+      <label class="f">Your name (saved in the activity log)<input type="text" id="operator" placeholder="e.g. Maria"></label>
+      <label class="f">Access token (if the server needs one)<input type="password" id="token" placeholder="optional"></label>
+      <label class="f"><span><input type="checkbox" id="sound" checked> Play a sound on new alerts</span></label>
+      <button class="btn small" id="notif-btn" type="button">Enable desktop notifications</button>
+    </div>
+  </details>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-view="live" aria-selected="true">Live monitor <span class="badge" id="b-alerts" hidden>0</span></button>
+  <button role="tab" data-view="cases" aria-selected="false">Cases</button>
+  <button role="tab" data-view="find" aria-selected="false">Find a person</button>
+  <button role="tab" data-view="watch" aria-selected="false">Watchlist</button>
+  <button role="tab" data-view="groups" aria-selected="false">Friend groups</button>
+  <button role="tab" data-view="safety" aria-selected="false">Safety events</button>
+  <button role="tab" data-view="log" aria-selected="false">Activity log</button>
+</nav>
+
+<main>
+  <!-- ============ LIVE ============ -->
+  <section class="view on" id="view-live">
+    <div class="card how" id="how">
+      <button class="btn small no x" id="how-x" type="button">Got it</button>
+      <div class="step"><div class="n">1</div><div><b>Add people to look for</b><p>Add a missing person (a family gave you photos) or a person of interest (an official case) in the <em>Watchlist</em> tab.</p></div></div>
+      <div class="step"><div class="n">2</div><div><b>Cameras watch for them</b><p>Each camera compares faces only against that short list. Everyone else is ignored.</p></div></div>
+      <div class="step"><div class="n">3</div><div><b>You make the call</b><p>A possible match appears under <em>Alerts</em>. Compare the two photos, then press <em>Same person</em> or <em>Not them</em>. Nothing happens automatically.</p></div></div>
+      <div class="priv">Privacy: faces of people who are not on the watchlist are never saved. Alert photos are deleted after 24 hours. A small reference photo is kept only while someone is on the watchlist. Every action is recorded in the Activity log.</div>
+    </div>
+
+    <div class="live">
+      <div>
+        <div class="title">Live cameras</div>
+        <details class="add card" id="addcam-box">
+          <summary>+ Add a camera</summary>
+          <p class="mute" style="margin-top:8px">Use a webcam, a video file from the <code>data/video</code> folder, or a network camera address (rtsp://…).</p>
+          <form class="addform" id="addcam">
+            <label class="f">Name<input type="text" name="id" placeholder="gate-2" required pattern="[A-Za-z0-9_\-]{1,32}" title="Letters, numbers, - and _ only"></label>
+            <label class="f">Source<input type="text" name="source" id="cam-source" placeholder="0   or   data/video/clip.mp4   or   rtsp://…" required></label>
+            <button class="btn primary" type="submit">Add</button>
+          </form>
+          <div class="presets">
+            <button class="btn small" type="button" data-src="0" data-name="webcam">Use my webcam</button>
+            <button class="btn small" type="button" data-src="data/video/synthetic_gate.mp4" data-name="demo-gate">Use demo gate video</button>
+          </div>
+        </details>
+        <div class="cams" id="cams"></div>
+      </div>
+
+      <div>
+        <div class="title">Alerts</div>
+        <div class="filters" role="group" aria-label="Filter alerts">
+          <button class="btn small" data-f="pending" aria-pressed="true" type="button">To check <span id="n-pending">0</span></button>
+          <button class="btn small" data-f="reviewed" aria-pressed="false" type="button">Checked <span id="n-reviewed">0</span></button>
+          <button class="btn small" data-f="all" aria-pressed="false" type="button">All <span id="n-all">0</span></button>
+        </div>
+        <button class="btn primary" id="newbar" type="button" style="width:100%;margin-bottom:10px" hidden></button>
+        <div class="alerts" id="alerts" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ CASES ============ -->
+  <section class="view" id="view-cases">
+    <p class="lead">One card per person on the watchlist, showing where they were last seen. Use this to answer “where was this person last?” at a glance.</p>
+    <div class="grid" id="cases"></div>
+  </section>
+
+  <!-- ============ FIND ============ -->
+  <section class="view" id="view-find">
+    <p class="lead">Lost someone? Upload a photo and we scan the recorded footage and list every moment they appear. Results are suggestions: always check them yourself.</p>
+    <form class="card" id="searchform">
+      <div class="steps">
+        <div><h3><span class="n">1</span>Choose footage</h3><select name="video" id="videosel" required></select><p class="mute mono" style="margin-top:6px" id="vid-info"></p></div>
+        <div><h3><span class="n">2</span>Add 1–3 clear photos</h3><input type="file" name="files" id="searchfiles" accept="image/*" multiple required><div class="previews" id="search-prev"></div></div>
+        <div><h3><span class="n">3</span>How strict?</h3>
+          <select name="threshold"><option value="0.45" selected>Balanced (recommended)</option><option value="0.55">Strict: fewer, surer results</option><option value="0.38">Lenient: more results, more false ones</option></select>
+          <button class="btn primary" type="submit" style="margin-top:10px;width:100%" id="search-btn">Search footage</button></div>
+      </div>
+      <div class="mono" id="search-msg" style="margin-top:10px"></div>
+      <progress id="sprog" max="1" value="0" hidden></progress>
+    </form>
+    <div id="search-results"></div>
+    <video class="player" id="player" controls hidden></video>
+  </section>
+
+  <!-- ============ WATCHLIST ============ -->
+  <section class="view" id="view-watch">
+    <div class="two">
+      <form class="card stack" id="enrol">
+        <div class="title" style="margin:0">Add someone to the watchlist</div>
+        <p class="mute">Only add people with their consent, a family’s request, or an official case. 2–3 clear, front-facing photos (one person per photo) work best.</p>
+        <div class="radios">
+          <label><input type="radio" name="category" value="missing" checked><b>Missing person</b>Family or organisers are looking for them</label>
+          <label><input type="radio" name="category" value="suspect"><b>Person of interest</b>Named in an official case</label>
+        </div>
+        <label class="f">Name or alias<input type="text" name="name" placeholder="e.g. Ana P. or MISSING-04" required></label>
+        <label class="f">Case number (optional)<input type="text" name="case_id" placeholder="e.g. C-2041"></label>
+        <div class="attrrow" title="As written on the ID card. Optional. Shown to the person checking an alert; the face match decides, these only help.">
+          <label class="f">Height (cm)<input type="number" name="height_cm" min="50" max="250" placeholder="e.g. 178"></label>
+          <label class="f">Hair<select name="hair"><option value="">–</option><option>black</option><option>brown</option><option>blonde</option><option>red</option><option>grey</option><option>white</option><option>bald</option><option>other</option></select></label>
+          <label class="f">Eyes<select name="eyes"><option value="">–</option><option>brown</option><option>blue</option><option>green</option><option>hazel</option><option>grey</option><option>other</option></select></label>
+        </div>
+        <label class="f">ID photo (front-facing, like an ID card) – more photos work better<input type="file" name="files" id="enrolfiles" accept="image/*" multiple required></label>
+        <div class="previews" id="enrol-prev"></div>
+        <button class="btn primary" type="submit">Add to watchlist</button>
+        <div class="mono" id="enrol-msg"></div>
+      </form>
+      <div>
+        <div class="title">On the watchlist now <span id="wl-count"></span></div>
+        <div class="grid" id="persons" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SAFETY EVENTS ============ -->
+  <section class="view" id="view-safety">
+    <p class="lead">Falls and people lying still, found from body pose only: <b>no faces, no names</b>. A person decides every alert; nothing is dispatched automatically.</p>
+    <div class="two">
+      <div class="stack"><h3>Open events</h3><div id="events" class="stack"></div>
+        <button class="btn small" id="simevt" type="button" hidden>Add a simulated event (demo)</button></div>
+      <div class="card stack"><h3>Camera health</h3><div id="health"></div>
+        <p class="mute" id="roleline"></p></div>
+    </div>
+  </section>
+
+  <!-- ============ FRIEND GROUPS ============ -->
+  <section class="view" id="view-groups">
+    <p class="lead">Friends who arrive together can join a group. If one of them is reported missing and an operator <b>confirms</b> a camera sighting, the others get a message on their phone: the area and the time, never a photo.</p>
+    <div class="two">
+      <form class="card stack" id="groupform">
+        <div class="title" style="margin:0">New group of friends</div>
+        <label class="f">Group name<input type="text" name="gname" placeholder="e.g. Sunset Squad" maxlength="40" required></label>
+        <div class="mute" style="font-size:12px">Members (at least 2). Link a member to the watchlist if they are the one being looked for.</div>
+        <div class="stack" id="memberrows"></div>
+        <button class="btn small" type="button" id="addmember">+ Add another friend</button>
+        <button class="btn primary" type="submit">Create group</button>
+        <div class="mono" id="group-msg"></div>
+      </form>
+      <div>
+        <div class="title">Groups <span id="grp-count"></span></div>
+        <div class="grid" id="groups" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))"></div>
+        <div class="title" style="margin-top:22px">Messages sent to friends</div>
+        <div class="card" style="overflow:auto"><table><thead><tr><th>When</th><th>Friend</th><th>Group</th><th>Message</th></tr></thead><tbody id="noterows"></tbody></table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ LOG ============ -->
+  <section class="view" id="view-log">
+    <p class="lead">Everything anyone did, newest first: who enrolled whom, who confirmed or dismissed an alert, who looked at a photo.</p>
+    <div class="card" style="overflow:auto"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody id="auditrows"></tbody></table></div>
+  </section>
+</main>
+<div id="toasts"></div>
+
+<script>
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const enc = encodeURIComponent;
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === false || v == null) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c !== false && c != null) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return e;
+};
+
+/* ---------- settings / auth / api ---------- */
+const ls = (k, d = '') => localStorage.getItem(k) ?? d;
+$('#operator').value = ls('hs_op'); $('#token').value = ls('hs_token'); $('#sound').checked = ls('hs_sound', '1') === '1';
+$('#operator').onchange = (e) => localStorage.setItem('hs_op', e.target.value.trim());
+$('#token').onchange = (e) => { localStorage.setItem('hs_token', e.target.value); location.reload(); };
+$('#sound').onchange = (e) => localStorage.setItem('hs_sound', e.target.checked ? '1' : '0');
+const op = () => ls('hs_op') || 'operator';
+const q = () => `token=${enc(ls('hs_token'))}&operator=${enc(op())}`;
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'x-token': ls('hs_token'), 'x-operator': op(), ...(opts.headers || {}) } });
+  if (!r.ok) {
+    let d = r.statusText;
+    try { const j = await r.json(); d = typeof j.detail === 'string' ? j.detail : 'Please check the details you entered.'; } catch {}
+    throw new Error(d);
+  }
+  return r.json();
+}
+function toast(msg, kind = '', ms = 4500, action = null) {
+  const t = el('div', { class: 'toast ' + kind, role: 'status' }, msg,
+    action ? el('button', { class: 'btn small', type: 'button', style: 'margin-left:10px', onclick: () => { t.remove(); action.fn(); } }, action.label) : '');
+  $('#toasts').append(t); setTimeout(() => t.remove(), ms);
+}
+const fmt = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function ago(ts) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 20) return 'just now'; if (s < 3600) return `${Math.round(s / 60) || 1} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`; return new Date(ts * 1000).toLocaleDateString();
+}
+const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const catLabel = (c) => c === 'suspect' ? 'Person of interest' : 'Missing person';
+const pill = (c) => el('span', { class: 'pill ' + c }, catLabel(c));
+function strength(score) {
+  if (score >= 0.65) return { label: 'Strong match', color: 'var(--ok)', pct: Math.min(100, score * 100) };
+  if (score >= 0.5) return { label: 'Likely match', color: 'var(--warn)', pct: score * 100 };
+  return { label: 'Possible match: check carefully', color: 'var(--bad)', pct: score * 100 };
+}
+function twoStep(btn, label, action) {  // avoids blocking confirm() dialogs
+  let armed = false, timer;
+  btn.onclick = async () => {
+    if (!armed) { armed = true; btn.textContent = 'Click again to confirm'; timer = setTimeout(() => { armed = false; btn.textContent = label; }, 3000); return; }
+    clearTimeout(timer); armed = false; btn.textContent = label; await action();
+  };
+}
+function previews(input, box) {
+  input.onchange = () => box.replaceChildren(...[...input.files].slice(0, 6).map((f) => el('img', { src: URL.createObjectURL(f), alt: 'selected photo' })));
+}
+
+/* ---------- tabs ---------- */
+let view = 'live';
+function show(v) {
+  view = v;
+  for (const b of $$('nav.tabs button')) b.setAttribute('aria-selected', String(b.dataset.view === v));
+  for (const s of $$('.view')) s.classList.toggle('on', s.id === 'view-' + v);
+  ({ cases: loadCases, find: loadVideos, watch: loadPersons, groups: loadGroups, safety: loadSafety, log: loadAudit })[v]?.();
+}
+$$('nav.tabs button').forEach((b) => b.onclick = () => show(b.dataset.view));
+
+/* ---------- how it works ---------- */
+const how = $('#how');
+how.hidden = ls('hs_how') === 'hidden';
+$('#how-x').onclick = () => { how.hidden = true; localStorage.setItem('hs_how', 'hidden'); };
+$('#help-btn').onclick = () => { show('live'); how.hidden = false; localStorage.removeItem('hs_how'); how.scrollIntoView({ behavior: 'smooth' }); };
+
+/* ---------- stats ---------- */
+async function loadStats() {
+  try {
+    const s = await api('/api/stats');
+    $('#s-cams').textContent = `${s.cameras_online}/${s.cameras_total}`;
+    $('#s-watch').textContent = s.watchlist;
+    $('#s-pending').textContent = s.alerts_pending;
+    $('#s-faces').textContent = s.faces_checked.toLocaleString();
+    $('#chip-alerts').classList.toggle('on', s.alerts_pending > 0);
+    const b = $('#b-alerts'); b.hidden = !s.alerts_pending; b.textContent = s.alerts_pending;
+    document.title = (s.alerts_pending ? `(${s.alerts_pending}) ` : '') + 'Hackstage – Festival Safety Console';
+  } catch (e) { /* header just keeps last values */ }
+}
+
+/* ---------- cameras ---------- */
+const tiles = new Map();
+const camsBox = $('#cams');
+async function loadCameras() {
+  let cams;
+  try { cams = await api('/api/cameras'); } catch (e) { camsBox.replaceChildren(el('div', { class: 'empty err' }, 'Cannot reach the server: ' + e.message)); tiles.clear(); return; }
+  const ids = new Set(cams.map((c) => c.id));
+  for (const [id, t] of tiles) if (!ids.has(id)) { t.root.remove(); tiles.delete(id); }
+  camsBox.querySelector('.empty')?.remove();
+  for (const c of cams) {
+    let t = tiles.get(c.id);
+    if (!t) {
+      const dot = el('span', { class: 'dot' }), meta = el('span', { class: 'mute mono' });
+      const rm = el('button', { class: 'btn small danger', type: 'button' }, 'Remove');
+      twoStep(rm, 'Remove', async () => { try { await api('/api/cameras/' + enc(c.id), { method: 'DELETE' }); toast(`Camera ${c.id} removed`, 'ok'); loadCameras(); loadStats(); } catch (e) { toast(e.message, 'bad'); } });
+      const root = el('div', { class: 'cam' },
+        el('div', { class: 'bar' }, dot, el('b', {}, c.id), meta, rm),
+        el('img', { src: `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` }),
+        el('div', { class: 'legend' },
+          el('span', {}, el('i', { class: 'sw', style: 'background:#5a9f5a' }), 'Face seen, not on watchlist (not saved)'),
+          el('span', {}, el('i', { class: 'sw', style: 'background:#ffa500' }), 'Missing person match'),
+          el('span', {}, el('i', { class: 'sw', style: 'background:#ff3c3c' }), 'Person of interest match')));
+      camsBox.append(root); t = { root, dot, meta }; tiles.set(c.id, t);
+    }
+    t.dot.className = 'dot ' + (c.status === 'running' ? 'ok' : 'bad');
+    t.meta.textContent = c.status === 'running' ? `${c.fps || '…'} fps` : c.status;
+  }
+  if (!cams.length) camsBox.append(el('div', { class: 'empty' }, el('b', {}, 'No cameras yet'), 'Open “+ Add a camera” above. Try “Use demo gate video”.'));
+}
+$('#addcam').onsubmit = async (ev) => {
+  ev.preventDefault(); const f = new FormData(ev.target);
+  try {
+    await api('/api/cameras', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: f.get('id').trim(), source: f.get('source').trim() }) });
+    toast('Camera added', 'ok'); ev.target.reset(); $('#addcam-box').open = false; loadCameras(); loadStats();
+  } catch (e) { toast(e.message, 'bad'); }
+};
+$$('.presets button').forEach((b) => b.onclick = () => { $('#addcam [name=id]').value = b.dataset.name; $('#cam-source').value = b.dataset.src; });
+
+/* ---------- alerts ---------- */
+const alertsMap = new Map(), cardCache = new Map();
+const held = new Set();          // new alerts waiting behind the "N new" bar so cards never jump under the cursor
+let lastTouch = 0;                // last time the pointer moved over the alert list
+$('#alerts').addEventListener('pointermove', () => { lastTouch = Date.now(); });
+$('#alerts').addEventListener('pointerdown', () => { lastTouch = Date.now(); });
+function updateNewBar() {
+  const b = $('#newbar'); b.hidden = held.size === 0;
+  b.textContent = `▲ ${held.size} new alert${held.size > 1 ? 's' : ''}: click to show`;
+}
+$('#newbar').onclick = () => { held.clear(); updateNewBar(); renderAlerts(); $('#alerts').scrollTop = 0; };
+const touching = () => $('#alerts').matches(':hover') || Date.now() - lastTouch < 3000;
+setInterval(() => { if (held.size && !touching()) { held.clear(); updateNewBar(); renderAlerts(); } }, 1000);
+let filter = 'pending';
+const isPending = (a) => a.status === 'pending';
+function idCheck(a) {  // what the camera could (and could not) confirm about the enrolled ID card
+  const c = a.attr_check; if (!c) return '';
+  const lines = [];
+  if (c.hair) {
+    const h = c.hair;
+    lines.push(h.status === 'match' ? el('div', { class: 'ok' }, `✓ Hair looks consistent with the ID card (${h.card})`)
+      : h.status === 'differs' ? el('div', { class: 'warn' }, `⚠ Hair differs: card says ${h.card}, camera looks ${h.seen}. Check carefully.`)
+      : el('div', { class: 'dim' }, `Hair: not clear in this frame (card says ${h.card})`));
+  }
+  if (c.height) lines.push(el('div', { class: 'dim' }, `Height ${c.height.card} cm on the card: not measured by the camera`));
+  if (c.eyes) lines.push(el('div', { class: 'dim' }, `Eyes ${c.eyes.card} on the card: not visible at this distance`));
+  return el('div', { class: 'idcheck' + (c.flag === 'differs' ? ' differs' : '') }, el('b', {}, 'ID card check'), ...lines);
+}
+function alertCard(a) {
+  const st = strength(a.score), done = !isPending(a);
+  const ref = el('img', { src: `/api/persons/${enc(a.person_id)}/thumb.jpg?${q()}`, alt: 'Photo on watchlist' });
+  ref.onerror = () => ref.replaceWith(el('div', { class: 'ph' }, 'No photo'));
+  return el('article', { class: `alert ${a.category}${done ? ' reviewed' : ''}${a._new ? ' new' : ''}` },
+    el('div', { class: 'head' }, pill(a.category), el('b', {}, a.name),
+      done ? el('span', { class: 'verdict ' + a.status }, a.status === 'confirmed' ? `✔ Confirmed by ${a.reviewed_by}` : `Dismissed by ${a.reviewed_by}`) : '',
+      el('span', { class: 'when', 'data-ts': a.ts, title: new Date(a.ts * 1000).toLocaleString() }, `${ago(a.ts)} · ${a.camera}`)),
+    el('div', { class: 'compare' },
+      el('figure', {}, el('img', { src: `/api/alerts/${enc(a.id)}/snapshot.jpg?${q()}`, alt: 'Seen on camera' }), el('figcaption', {}, 'Seen on camera')),
+      el('div', { class: 'vs' }, '⟷'),
+      el('figure', {}, ref, el('figcaption', {}, 'On the watchlist'))),
+    el('div', { class: 'meter', 'aria-hidden': 'true' }, el('i', { style: `width:${st.pct}%;background:${st.color}` })),
+    el('div', { class: 'strength', style: `color:${st.color}` }, `${st.label} (${Math.round(a.score * 100)}%)`),
+    idCheck(a),
+    a.case_id ? el('div', { class: 'mute mono' }, `Case ${a.case_id} · ${clock(a.ts)}`) : '',
+    el('div', { class: 'actions' },
+      el('button', { class: 'btn ok', type: 'button', onclick: () => review(a, 'confirm') }, '✔ Same person'),
+      el('button', { class: 'btn no', type: 'button', onclick: () => review(a, 'dismiss') }, '✖ Not them')));
+}
+function renderAlerts() {
+  const all = [...alertsMap.values()].filter((a) => !held.has(a.id)).sort((x, y) => y.ts - x.ts);
+  const pending = all.filter(isPending), reviewed = all.filter((a) => !isPending(a));
+  $('#n-pending').textContent = pending.length; $('#n-reviewed').textContent = reviewed.length; $('#n-all').textContent = all.length;
+  const list = filter === 'pending' ? pending : filter === 'reviewed' ? reviewed : all;
+  const box = $('#alerts');
+  if (!list.length) {
+    box.replaceChildren(el('div', { class: 'empty' }, el('b', {}, filter === 'pending' ? 'Nothing to check right now' : 'Nothing here yet'),
+      filter === 'pending' ? 'When a camera sees someone from the watchlist, a possible match shows up here.' : ''));
+    return;
+  }
+  box.replaceChildren(...list.map((a) => {
+    const key = a.status + (a._new ? 'n' : '');
+    let c = cardCache.get(a.id);
+    if (!c || c.key !== key) { c = { key, node: alertCard(a) }; cardCache.set(a.id, c); }
+    return c.node;
+  }));
+}
+async function review(a, decision) {
+  try {
+    const row = await api(`/api/alerts/${enc(a.id)}/${decision}`, { method: 'POST' });
+    alertsMap.set(row.id, row); renderAlerts(); loadStats();
+    if (decision === 'reopen') return toast(`Back in the queue: ${row.name}`);
+    const told = row.friends_notified ? ` ${row.friends_notified} friend${row.friends_notified > 1 ? 's' : ''} told.` : '';
+    toast(decision === 'confirm' ? `Confirmed: ${row.name}. Security can now act.${told}` : `Dismissed. Marked as not ${row.name}.`,
+      decision === 'confirm' ? 'ok' : '', 9000, { label: 'Undo', fn: () => review(row, 'reopen') });
+  } catch (e) { toast('Could not save: ' + e.message, 'bad'); }
+}
+$$('.filters button').forEach((b) => b.onclick = () => {
+  filter = b.dataset.f; $$('.filters button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); renderAlerts();
+});
+async function loadAlerts() {
+  try { for (const a of await api('/api/alerts')) alertsMap.set(a.id, a); renderAlerts(); }
+  catch (e) { $('#alerts').replaceChildren(el('div', { class: 'empty err' }, 'Cannot load alerts: ' + e.message)); }
+}
+function beep() {
+  if (!$('#sound').checked) return;
+  try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = .15; o.start(); o.stop(a.currentTime + .18); } catch {}
+}
+$('#notif-btn').onclick = async () => {
+  if (!('Notification' in window)) return toast('This browser does not support notifications', 'warn');
+  const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Desktop notifications on' : 'Notifications blocked in the browser', p === 'granted' ? 'ok' : 'warn');
+};
+function onNewAlert(a) {
+  if (alertsMap.has(a.id)) return;
+  a._new = true; alertsMap.set(a.id, a);
+  if (touching()) { held.add(a.id); updateNewBar(); } else renderAlerts();
+  loadStats(); beep();
+  toast(`${catLabel(a.category)}: possible match for ${a.name} on ${a.camera}`, a.category === 'suspect' ? 'bad' : 'warn', 8000);
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) new Notification('Possible match: ' + a.name, { body: `${catLabel(a.category)} · ${a.camera}` });
+}
+let ws, wsTries = 0;
+function connectWS() {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?token=${enc(ls('hs_token'))}`);
+  ws.onopen = () => { wsTries = 0; $('#conn-dot').className = 'dot ok'; $('#conn-txt').textContent = 'live updates on'; };
+  ws.onmessage = (m) => { try { onNewAlert(JSON.parse(m.data)); } catch {} };
+  ws.onclose = () => { $('#conn-dot').className = 'dot bad'; $('#conn-txt').textContent = 'reconnecting…'; setTimeout(connectWS, Math.min(10000, 1000 * ++wsTries)); };
+}
+setInterval(() => $$('.when[data-ts]').forEach((n) => { n.textContent = `${ago(+n.dataset.ts)} · ${n.textContent.split(' · ').slice(1).join(' · ')}`; }), 30000);
+
+/* ---------- cases ---------- */
+async function loadCases() {
+  const box = $('#cases');
+  try {
+    const cs = await api('/api/cases');
+    if (!cs.length) { box.replaceChildren(el('div', { class: 'empty', style: 'grid-column:1/-1' }, el('b', {}, 'Nobody on the watchlist yet'), 'Add people in the Watchlist tab.')); return; }
+    box.replaceChildren(...cs.map((c) => {
+      const img = el('img', { src: `/api/persons/${enc(c.id)}/thumb.jpg?${q()}`, alt: '' });
+      img.onerror = () => img.replaceWith(el('div', { class: 'ph' }));
+      return el('div', { class: 'card' },
+        el('div', { class: 'pcard' }, img, el('div', { class: 'info' }, el('b', {}, c.name), pill(c.category), c.case_id ? el('div', { class: 'mute mono' }, 'Case ' + c.case_id) : '')),
+        el('p', { style: 'margin-top:12px' }, c.last_ts ? el('span', {}, 'Last seen ', el('b', {}, ago(c.last_ts)), ` on ${c.last_camera}`) : el('span', { class: 'mute' }, 'Not seen yet')),
+        el('p', { class: 'mute mono' }, `${c.sightings} sighting(s) · ${c.confirmed} confirmed · ${c.pending} waiting · ${c.dismissed} dismissed`));
+    }));
+  } catch (e) { box.replaceChildren(el('div', { class: 'empty err', style: 'grid-column:1/-1' }, e.message)); }
+}
+
+/* ---------- find a person ---------- */
+const videoInfo = new Map();
+previews($('#searchfiles'), $('#search-prev'));
+async function loadVideos() {
+  try {
+    const vs = await api('/api/videos'); videoInfo.clear();
+    vs.forEach((v) => videoInfo.set(v.name, v));
+    $('#videosel').replaceChildren(...vs.map((v) => el('option', { value: v.name }, `${v.name} (${fmt(v.duration)})`)));
+    $('#vid-info').textContent = vs.length ? 'Footage from the data/video folder.' : 'No video files found in data/video.';
+  } catch (e) { $('#search-msg').textContent = 'Cannot list videos: ' + e.message; }
+}
+function playAt(video, t) {
+  const pl = $('#player'); pl.hidden = false;
+  pl.src = `/api/videos/${enc(video)}/file?${q()}#t=${Math.max(0, t - 1)}`; pl.play().catch(() => {}); pl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function renderResults(r) {
+  const box = $('#search-results'), dur = videoInfo.get(r.video)?.duration || 0;
+  if (r.status === 'running' && !r.sightings.length) { box.replaceChildren(); return; }
+  if (!r.sightings.length) { box.replaceChildren(el('div', { class: 'banner none' }, el('b', {}, 'No sightings found. '), 'Try a clearer photo, add more photos, or choose “Lenient”.')); return; }
+  const sorted = [...r.sightings].sort((a, b) => b.end - a.end);
+  box.replaceChildren(
+    el('div', { class: 'banner' }, el('b', {}, `Last seen at ${fmt(r.last_seen)}`), ` in ${r.video}. ${r.sightings.length} sighting(s) found. Please check each one yourself.`),
+    dur ? el('div', {}, el('div', { class: 'timeline', 'aria-label': 'Where in the footage the person appears' },
+      ...r.sightings.map((s) => el('button', { class: 'mk', type: 'button', title: `${fmt(s.start)}–${fmt(s.end)}`, style: `left:${(s.start / dur) * 100}%;width:${Math.max(0.8, ((s.end - s.start) / dur) * 100)}%`, onclick: () => playAt(r.video, s.best_time) }))),
+      el('div', { class: 'scale' }, el('span', {}, '00:00'), el('span', {}, fmt(dur)))) : '',
+    ...sorted.map((s) => el('div', { class: 'sight' },
+      el('img', { src: `/api/search/${enc(r.id)}/thumb/${s.index}.jpg?${q()}`, alt: 'Possible sighting' }),
+      el('div', { class: 'info' }, el('b', {}, `${fmt(s.start)} – ${fmt(s.end)}`), el('div', { class: 'strength', style: `color:${strength(s.best_score).color}` }, `${strength(s.best_score).label} (${Math.round(s.best_score * 100)}%)`)),
+      el('button', { class: 'btn ok', type: 'button', onclick: () => playAt(r.video, s.best_time) }, '▶ Watch'))));
+}
+$('#searchform').onsubmit = async (ev) => {
+  ev.preventDefault(); const msg = $('#search-msg'), btn = $('#search-btn'), prog = $('#sprog');
+  btn.disabled = true; msg.textContent = 'Checking your photos…'; $('#search-results').replaceChildren(); $('#player').hidden = true; $('#player').pause();
+  try {
+    const { job } = await api('/api/search', { method: 'POST', body: new FormData(ev.target) });
+    prog.hidden = false; prog.value = 0; msg.textContent = 'Scanning footage… you can keep using the console.';
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const r = await api('/api/search/' + job); prog.value = r.progress; renderResults(r);
+      if (r.status !== 'running') { msg.textContent = r.status === 'error' ? 'Search failed: ' + r.error : 'Done.'; break; }
+    }
+  } catch (e) { msg.textContent = ''; toast(e.message, 'bad', 7000); }
+  btn.disabled = false; prog.hidden = true;
+};
+
+/* ---------- watchlist ---------- */
+previews($('#enrolfiles'), $('#enrol-prev'));
+const FESTIVAL = 'Beach Please!';  // shown on the ID cards
+async function loadPersons() {
+  const box = $('#persons');
+  try {
+    const ps = await api('/api/persons'); $('#wl-count').textContent = `(${ps.length})`;
+    if (!ps.length) { box.replaceChildren(el('div', { class: 'empty', style: 'grid-column:1/-1' }, el('b', {}, 'The watchlist is empty'), 'Cameras will not alert on anyone until you add a person.')); return; }
+    box.replaceChildren(...ps.map((p) => {
+      const img = el('img', { src: `/api/persons/${enc(p.id)}/thumb.jpg?${q()}`, alt: '' });
+      img.onerror = () => img.replaceWith(el('div', { class: 'ph' }));
+      const rm = el('button', { class: 'btn small danger', type: 'button' }, 'Remove');
+      twoStep(rm, 'Remove', async () => { try { await api('/api/persons/' + enc(p.id), { method: 'DELETE' }); toast(`${p.name} removed from the watchlist`, 'ok'); loadPersons(); loadStats(); } catch (e) { toast(e.message, 'bad'); } });
+      img.className = 'photo';
+      const at = p.attrs || {};
+      const row = (k, v) => [el('dt', {}, k), el('dd', v ? {} : { class: 'none' }, v || 'not recorded')];
+      return el('div', { class: 'idcard' },
+        el('div', { class: 'band' }, el('span', {}, FESTIVAL), el('span', {}, 'ID')),
+        el('div', { class: 'body' }, img,
+          el('div', { class: 'who' }, el('b', {}, p.name), pill(p.category),
+            el('dl', {}, ...row('Height', at.height_cm ? at.height_cm + ' cm' : ''), ...row('Hair', at.hair), ...row('Eyes', at.eyes)))),
+        el('div', { class: 'foot' }, el('span', { class: 'mute mono' }, `${p.case_id ? 'Case ' + p.case_id + ' · ' : ''}${p.photos} photo(s)`), rm));
+    }));
+  } catch (e) { box.replaceChildren(el('div', { class: 'empty err' }, e.message)); }
+}
+$('#enrol').onsubmit = async (ev) => {
+  ev.preventDefault(); const msg = $('#enrol-msg'); msg.textContent = 'Checking photos…';
+  try {
+    const r = await api('/api/persons', { method: 'POST', body: new FormData(ev.target) });
+    msg.textContent = ''; toast(`${r.name} added (${r.photos} photo${r.photos > 1 ? 's' : ''})`, 'ok');
+    ev.target.reset(); $('#enrol-prev').replaceChildren(); loadPersons(); loadStats();
+  } catch (e) { msg.textContent = ''; toast(e.message, 'bad', 7000); }
+};
+
+/* ---------- safety events ---------- */
+const EVT = { person_down_still: 'Person down and not moving', possible_fall: 'Possible fall' };
+let me = { role: 'admin', can: [], false_alarm_reasons: [] };
+function eventCard(e) {
+  const can = (p) => me.can.includes(p);
+  const act = async (a, body = {}) => {
+    try { await api(`/api/events/${enc(e.id)}/${a}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); loadSafety(); }
+    catch (x) { toast(x.message, 'bad'); }
+  };
+  const btn = (label, a, cls = '') => el('button', { class: 'btn small ' + cls, type: 'button', onclick: () => act(a) }, label);
+  const reasons = el('select', { 'aria-label': 'Reason for false alarm' }, el('option', { value: '' }, 'False alarm because…'), ...me.false_alarm_reasons.map((r) => el('option', { value: r }, r.replace(/_/g, ' '))));
+  reasons.onchange = () => { if (reasons.value) act('false_alarm', { reason: reasons.value }); };
+  const snap = e.snapshot ? el('img', { src: `/api/events/${enc(e.id)}/snapshot.jpg?${q()}`, alt: 'blurred snapshot', style: 'max-width:100%;border-radius:6px' }) : '';
+  return el('div', { class: 'card evt ' + e.status },
+    el('h4', {}, EVT[e.type] || e.type), el('div', { class: 'mute' }, `${e.zone || ''} · ${e.camera_id} · ${clock(e.ts_alert)} · ${Math.round((e.confidence || 0) * 100)}% sure · ${e.status}`),
+    e.note ? el('div', { class: 'mute' }, e.note) : '', snap,
+    el('div', { class: 'row' },
+      e.status === 'new' && can('acknowledge') ? btn('Acknowledge', 'acknowledge') : '',
+      ['new', 'acknowledged'].includes(e.status) && can('dispatch') ? btn('Dispatch medic', 'dispatch', 'primary') : '',
+      can('resolve') ? btn('Resolve', 'resolve') : '', can('false_alarm') && e.status !== 'dispatched' ? reasons : ''));
+}
+async function loadSafety() {
+  try {
+    me = await api('/api/me');
+    const [evs, health] = await Promise.all([api('/api/events?status=open'), api('/api/camera-health')]);
+    $('#events').replaceChildren(...(evs.length ? evs.map(eventCard) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls and people lying still appear here.')]));
+    $('#health').replaceChildren(...(health.length ? health.map((h) => el('div', { class: 'hcam' + (h.offline ? ' off' : '') }, el('b', {}, h.id), el('span', {}, h.offline ? 'OFFLINE' : `${h.fps} fps · ${h.latency_ms} ms`), el('span', { class: 'mute' }, `reconnects ${h.reconnects}`))) : [el('div', { class: 'mute' }, 'No cameras running')]));
+    $('#roleline').textContent = `You are signed in as: ${me.role}`;
+    $('#simevt').hidden = !me.can.includes('configure');
+  } catch (e) { toast(e.message, 'bad'); }
+}
+$('#simevt').onclick = async () => { try { await api('/api/events/simulate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); loadSafety(); } catch (e) { toast(e.message, 'bad'); } };
+
+/* ---------- friend groups ---------- */
+let watchChoices = [];
+function memberRow(name = '', pid = '') {
+  const sel = el('select', { 'aria-label': 'Is this friend on the watchlist?' }, el('option', { value: '' }, 'Not searched'),
+    ...watchChoices.map((p) => el('option', { value: p.id }, `Searched as ${p.name}`)));
+  sel.value = pid;
+  const row = el('div', { class: 'mrow' }, el('input', { type: 'text', placeholder: 'Friend’s name', maxlength: '40', value: name }), sel,
+    el('button', { class: 'btn small no', type: 'button', title: 'Remove this friend', onclick: () => row.remove() }, '✕'));
+  return row;
+}
+function groupCard(g) {
+  const rm = el('button', { class: 'btn small danger', type: 'button' }, 'Delete group');
+  twoStep(rm, 'Delete group', async () => { try { await api('/api/groups/' + enc(g.id), { method: 'DELETE' }); toast(`${g.name} deleted`, 'ok'); loadGroups(); } catch (e) { toast(e.message, 'bad'); } });
+  return el('div', { class: 'card group' },
+    el('div', { class: 'ghead' }, el('b', {}, g.name), el('span', { class: 'mute mono' }, `${g.members.length} friends`)),
+    el('div', { class: 'members' }, ...g.members.map((m) => {
+      const av = m.has_photo ? el('img', { class: 'av', src: `/api/members/${enc(m.id)}/photo.jpg?${q()}`, alt: '' }) : el('div', { class: 'av ph' }, m.name.slice(0, 1).toUpperCase());
+      const link = location.origin + '/m/' + m.token;
+      const copy = el('button', { class: 'btn small', type: 'button', title: 'Copy this friend’s private phone link',
+        onclick: async () => { try { await navigator.clipboard.writeText(link); toast('Phone link copied', 'ok'); } catch { toast(link, '', 15000); } } }, 'Copy link');
+      return el('div', { class: 'member' }, av,
+        el('div', { class: 'mname' }, el('b', {}, m.name), m.on_watchlist ? el('span', { class: 'tag' }, 'can be searched') : '', m.subscribed ? el('span', { class: 'tag ok' }, 'phone alerts on') : ''),
+        el('a', { class: 'btn small', href: '/m/' + m.token, target: '_blank', rel: 'noopener', title: 'Open what this friend sees on their phone' }, 'Phone view'), copy);
+    })),
+    el('div', { style: 'margin-top:10px' }, rm));
+}
+async function loadGroups() {
+  const box = $('#groups'), rows = $('#noterows');
+  try {
+    const [gs, ps, notes] = await Promise.all([api('/api/groups'), api('/api/persons'), api('/api/notifications?limit=50')]);
+    watchChoices = ps.filter((p) => p.category === 'missing');
+    if (!$('#memberrows').children.length) $('#memberrows').append(memberRow(), memberRow());
+    $('#grp-count').textContent = `(${gs.length})`;
+    box.replaceChildren(...(gs.length ? gs.map(groupCard) : [el('div', { class: 'empty', style: 'grid-column:1/-1' }, el('b', {}, 'No groups yet'), 'Create one on the left, or run scripts/seed_groups.py for the demo.')]));
+    const inbox = notes.filter((n) => n.channel === 'inbox');
+    rows.replaceChildren(...(inbox.length ? inbox.map((n) => el('tr', {}, el('td', { class: 'mono' }, new Date(n.ts * 1000).toLocaleTimeString()), el('td', {}, n.member_name || '?'), el('td', {}, n.group_name || ''), el('td', {}, n.body)))
+      : [el('tr', {}, el('td', { colspan: '4', class: 'mute' }, 'Nothing sent yet. Messages appear here after an operator confirms a sighting of a missing person who is in a group.'))]));
+  } catch (e) { box.replaceChildren(el('div', { class: 'empty err' }, e.message)); }
+}
+$('#addmember').onclick = () => { if ($('#memberrows').children.length < 12) $('#memberrows').append(memberRow()); };
+$('#groupform').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const members = $$('.mrow', ev.target).map((r) => ({ name: $('input', r).value.trim(), person_id: $('select', r).value || null })).filter((m) => m.name);
+  if (members.length < 2) return toast('A group needs at least 2 friends', 'bad');
+  try {
+    const g = await api('/api/groups', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: ev.target.gname.value.trim(), members }) });
+    toast(`${g.name} created with ${g.members.length} friends`, 'ok');
+    ev.target.reset(); $('#memberrows').replaceChildren(memberRow(), memberRow()); loadGroups();
+  } catch (e) { toast(e.message, 'bad', 7000); }
+};
+
+/* ---------- activity log ---------- */
+const ACTIONS = { reopen: 'Undid a decision', enrol: 'Added to watchlist', remove_person: 'Removed from watchlist', confirm: 'Confirmed a match', dismiss: 'Dismissed an alert',
+  alert: 'System raised an alert', view_snapshot: 'Viewed an alert photo', add_camera: 'Added a camera', remove_camera: 'Removed a camera',
+  footage_search: 'Searched recorded footage', retention_purge: 'Auto-deleted old alerts',
+  create_group: 'Created a friend group', delete_group: 'Deleted a friend group', notify_friends: 'Told a missing person’s friends' };
+async function loadAudit() {
+  const body = $('#auditrows');
+  try {
+    const rows = await api('/api/audit');
+    body.replaceChildren(...rows.map((r) => el('tr', {}, el('td', { class: 'mono' }, new Date(r.ts * 1000).toLocaleString()), el('td', {}, r.actor), el('td', {}, ACTIONS[r.action] || r.action), el('td', { class: 'mute mono' }, r.detail))));
+    if (!rows.length) body.replaceChildren(el('tr', {}, el('td', { colspan: '4', class: 'mute' }, 'Nothing recorded yet.')));
+  } catch (e) { body.replaceChildren(el('tr', {}, el('td', { colspan: '4', class: 'err' }, e.message))); }
+}
+
+/* ---------- boot ---------- */
+loadStats(); loadCameras(); loadAlerts(); connectWS();
+setInterval(loadStats, 3000); setInterval(loadCameras, 5000);
+setInterval(() => { if (view === 'cases') loadCases(); if (view === 'groups') loadGroups(); }, 10000);
+setInterval(() => { if (view === 'safety') loadSafety(); }, 3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,245 @@
+"""SQLite persistence: watchlist, alerts, audit log. Only matched-candidate snapshots are stored."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from app.matcher import Category, Person
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS persons(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, case_id TEXT NOT NULL,
+  embeddings BLOB NOT NULL, n_emb INTEGER NOT NULL, created REAL NOT NULL, thumb BLOB);
+CREATE TABLE IF NOT EXISTS alerts(
+  id TEXT PRIMARY KEY, ts REAL NOT NULL, camera TEXT NOT NULL, person_id TEXT NOT NULL,
+  name TEXT NOT NULL, category TEXT NOT NULL, case_id TEXT NOT NULL, score REAL NOT NULL,
+  confidence TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', snapshot TEXT,
+  reviewed_by TEXT, reviewed_ts REAL);
+CREATE TABLE IF NOT EXISTS groups(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS group_members(
+  id TEXT PRIMARY KEY, group_id TEXT NOT NULL, name TEXT NOT NULL, person_id TEXT,
+  token TEXT UNIQUE NOT NULL, push_sub TEXT, photo BLOB);
+CREATE TABLE IF NOT EXISTS notifications(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, group_id TEXT NOT NULL, member_id TEXT NOT NULL,
+  alert_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, channel TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events(
+  id TEXT PRIMARY KEY, type TEXT NOT NULL, camera_id TEXT NOT NULL, zone TEXT, zone_type TEXT,
+  ts_start REAL NOT NULL, ts_alert REAL NOT NULL, duration_s REAL, confidence REAL, track_id INTEGER, bbox TEXT,
+  status TEXT NOT NULL DEFAULT 'new', reason TEXT, note TEXT, snapshot TEXT, clip TEXT,
+  handled_by TEXT, handled_ts REAL);
+CREATE TABLE IF NOT EXISTS audit(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL,
+  action TEXT NOT NULL, detail TEXT NOT NULL);
+"""
+
+
+class Database:
+    def __init__(self, path: str):
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._c = sqlite3.connect(path, check_same_thread=False)
+        self._c.row_factory = sqlite3.Row
+        self._lock = threading.Lock()
+        with self._lock:
+            self._c.executescript(SCHEMA)
+            cols = [r["name"] for r in self._c.execute("PRAGMA table_info(persons)")]
+            if "thumb" not in cols:  # migrate databases created before thumbnails existed
+                self._c.execute("ALTER TABLE persons ADD COLUMN thumb BLOB")
+            if "attrs" not in cols:  # ID-card attributes (height, hair, eyes) as JSON
+                self._c.execute("ALTER TABLE persons ADD COLUMN attrs TEXT")
+            acols = [r["name"] for r in self._c.execute("PRAGMA table_info(alerts)")]
+            if "attr_check" not in acols:  # result of comparing the sighting with the ID card, as JSON
+                self._c.execute("ALTER TABLE alerts ADD COLUMN attr_check TEXT")
+            self._c.commit()
+
+    def _q(self, sql: str, args: tuple = ()):
+        with self._lock:
+            cur = self._c.execute(sql, args)
+            self._c.commit()
+            return cur.fetchall()
+
+    # persons
+    def save_person(self, p: Person) -> None:
+        arr = np.stack(p.embeddings).astype(np.float32)
+        self._q("INSERT OR REPLACE INTO persons(id,name,category,case_id,embeddings,n_emb,created,thumb,attrs)"
+                " VALUES(?,?,?,?,?,?,?,?,?)",
+                (p.id, p.name, p.category.value, p.case_id, arr.tobytes(), len(arr), time.time(), p.thumb,
+                 json.dumps(p.attrs) if p.attrs else None))
+
+    def delete_person(self, pid: str) -> None:
+        self._q("DELETE FROM persons WHERE id=?", (pid,))
+
+    def load_persons(self) -> list[Person]:
+        out = []
+        for r in self._q("SELECT * FROM persons"):
+            arr = np.frombuffer(r["embeddings"], dtype=np.float32).reshape(r["n_emb"], 512)
+            out.append(Person(r["id"], r["name"], Category(r["category"]), r["case_id"], list(arr),
+                              thumb=r["thumb"] or b"", attrs=json.loads(r["attrs"]) if r["attrs"] else {}))
+        return out
+
+    def alert_counts(self) -> dict[str, int]:
+        return {r["status"]: r["n"] for r in self._q("SELECT status, COUNT(*) n FROM alerts GROUP BY status")}
+
+    def cases(self) -> dict[str, dict]:
+        """Per watchlist person: how often seen, where/when last, and how many alerts are in each state."""
+        out: dict[str, dict] = {}
+        for a in self._q("SELECT * FROM alerts ORDER BY ts DESC LIMIT 5000"):
+            c = out.setdefault(a["person_id"], {"sightings": 0, "last_ts": a["ts"], "last_camera": a["camera"],
+                                                "pending": 0, "confirmed": 0, "dismissed": 0})
+            c["sightings"] += 1
+            c[a["status"]] = c.get(a["status"], 0) + 1
+        return out
+
+    # alerts
+    def save_alert(self, a: dict) -> None:
+        self._q("INSERT INTO alerts(id,ts,camera,person_id,name,category,case_id,score,confidence,snapshot,attr_check)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (a["id"], a["ts"], a["camera"], a["person_id"], a["name"], a["category"],
+                 a["case_id"], a["score"], a["confidence"], a["snapshot"],
+                 json.dumps(a["attr_check"]) if a.get("attr_check") else None))
+
+    @staticmethod
+    def _alert_row(r) -> dict:
+        d = dict(r)
+        d["attr_check"] = json.loads(d["attr_check"]) if d.get("attr_check") else None
+        return d
+
+    def list_alerts(self, limit: int = 100) -> list[dict]:
+        return [self._alert_row(r) for r in self._q("SELECT * FROM alerts ORDER BY ts DESC LIMIT ?", (limit,))]
+
+    def review_alert(self, aid: str, status: str, actor: str) -> dict | None:
+        self._q("UPDATE alerts SET status=?, reviewed_by=?, reviewed_ts=? WHERE id=?",
+                (status, actor, time.time(), aid))
+        rows = self._q("SELECT * FROM alerts WHERE id=?", (aid,))
+        return self._alert_row(rows[0]) if rows else None
+
+    def purge_alerts_older_than(self, cutoff_ts: float) -> list[str]:
+        """Retention: delete old alerts, return their snapshot paths so files can be removed."""
+        rows = self._q("SELECT snapshot FROM alerts WHERE ts < ?", (cutoff_ts,))
+        self._q("DELETE FROM alerts WHERE ts < ?", (cutoff_ts,))
+        return [r["snapshot"] for r in rows if r["snapshot"]]
+
+    # friend groups: registered attendees who agreed to be told if one of them is found
+    def create_group(self, gid: str, name: str, members: list[dict]) -> None:
+        """members: dicts with id, name, token, optional person_id (watchlist link) and photo (jpeg bytes)."""
+        self._q("INSERT INTO groups(id,name,created) VALUES(?,?,?)", (gid, name, time.time()))
+        for m in members:
+            self._q("INSERT INTO group_members(id,group_id,name,person_id,token,photo) VALUES(?,?,?,?,?,?)",
+                    (m["id"], gid, m["name"], m.get("person_id"), m["token"], m.get("photo")))
+
+    def delete_group(self, gid: str) -> bool:
+        n = self._q("SELECT COUNT(*) n FROM groups WHERE id=?", (gid,))[0]["n"]
+        self._q("DELETE FROM group_members WHERE group_id=?", (gid,))
+        self._q("DELETE FROM groups WHERE id=?", (gid,))
+        return bool(n)
+
+    def list_groups(self) -> list[dict]:
+        out = []
+        for g in self._q("SELECT * FROM groups ORDER BY created, name"):
+            members = [{"id": r["id"], "name": r["name"], "person_id": r["person_id"], "token": r["token"],
+                        "has_photo": bool(r["has_photo"]), "subscribed": bool(r["push_sub"])}
+                       for r in self._q("SELECT id,name,person_id,token,push_sub,(photo IS NOT NULL) has_photo"
+                                        " FROM group_members WHERE group_id=? ORDER BY rowid", (g["id"],))]
+            out.append({"id": g["id"], "name": g["name"], "members": members})
+        return out
+
+    def member_photo(self, mid: str) -> bytes | None:
+        rows = self._q("SELECT photo FROM group_members WHERE id=?", (mid,))
+        return rows[0]["photo"] if rows and rows[0]["photo"] else None
+
+    def member_by_token(self, token: str) -> dict | None:
+        rows = self._q("SELECT m.id, m.name, m.group_id, g.name group_name, m.push_sub FROM group_members m"
+                       " JOIN groups g ON g.id = m.group_id WHERE m.token=?", (token,))
+        return dict(rows[0]) if rows else None
+
+    def set_push_sub(self, token: str, sub_json: str | None) -> bool:
+        n = self._q("SELECT COUNT(*) n FROM group_members WHERE token=?", (token,))[0]["n"]
+        self._q("UPDATE group_members SET push_sub=? WHERE token=?", (sub_json, token))
+        return bool(n)
+
+    def friends_of(self, person_id: str) -> list[dict]:
+        """Other members of every group that has `person_id` (a watchlist person) as a member."""
+        out = []
+        for g in self._q("SELECT group_id, name FROM group_members WHERE person_id=?", (person_id,)):
+            gname = self._q("SELECT name FROM groups WHERE id=?", (g["group_id"],))[0]["name"]
+            for r in self._q("SELECT id,name,person_id,push_sub FROM group_members WHERE group_id=? AND "
+                             "(person_id IS NULL OR person_id != ?)", (g["group_id"], person_id)):
+                out.append({"group_id": g["group_id"], "group_name": gname, "member_id": r["id"],
+                            "name": r["name"], "push_sub": r["push_sub"], "missing_name": g["name"]})
+        return out
+
+    def add_notification(self, group_id: str, member_id: str, alert_id: str, title: str, body: str,
+                         channel: str, status: str) -> None:
+        self._q("INSERT INTO notifications(ts,group_id,member_id,alert_id,title,body,channel,status)"
+                " VALUES(?,?,?,?,?,?,?,?)", (time.time(), group_id, member_id, alert_id, title, body, channel, status))
+
+    def list_notifications(self, limit: int = 100, member_id: str | None = None) -> list[dict]:
+        if member_id:
+            rows = self._q("SELECT * FROM notifications WHERE member_id=? ORDER BY id DESC LIMIT ?", (member_id, limit))
+        else:
+            rows = self._q("SELECT n.*, m.name member_name, g.name group_name FROM notifications n"
+                           " LEFT JOIN group_members m ON m.id=n.member_id LEFT JOIN groups g ON g.id=n.group_id"
+                           " ORDER BY n.id DESC LIMIT ?", (limit,))
+        return [dict(r) for r in rows]
+
+    def has_notification(self, alert_id: str, member_id: str) -> bool:
+        return bool(self._q("SELECT 1 FROM notifications WHERE alert_id=? AND member_id=?", (alert_id, member_id)))
+
+    # safety events (falls etc.): non-identifying analytics
+    @staticmethod
+    def _event_row(r) -> dict:
+        d = dict(r)
+        d["bbox"] = json.loads(d["bbox"]) if d.get("bbox") else None
+        return d
+
+    def save_event(self, e: dict) -> None:
+        self._q("INSERT INTO events(id,type,camera_id,zone,zone_type,ts_start,ts_alert,duration_s,confidence,track_id,"
+                "bbox,status,snapshot,clip) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (e["id"], e["type"], e["camera_id"], e.get("zone"), e.get("zone_type"), e["ts_start"], e["ts_alert"],
+                 e.get("duration_s"), e.get("confidence"), e.get("track_id"), json.dumps(e.get("bbox")),
+                 e.get("status", "new"), e.get("snapshot"), e.get("clip")))
+
+    def get_event(self, eid: str) -> dict | None:
+        rows = self._q("SELECT * FROM events WHERE id=?", (eid,))
+        return self._event_row(rows[0]) if rows else None
+
+    def list_events(self, status: str | None = None, limit: int = 200) -> list[dict]:
+        if status == "open":
+            rows = self._q("SELECT * FROM events WHERE status IN ('new','acknowledged','dispatched')"
+                           " ORDER BY (status='new') DESC, ts_alert DESC LIMIT ?", (limit,))
+        elif status:
+            rows = self._q("SELECT * FROM events WHERE status=? ORDER BY ts_alert DESC LIMIT ?", (status, limit))
+        else:
+            rows = self._q("SELECT * FROM events ORDER BY ts_alert DESC LIMIT ?", (limit,))
+        return [self._event_row(r) for r in rows]
+
+    def recent_event(self, camera_id: str, track_id: int, etype: str, since_ts: float) -> dict | None:
+        rows = self._q("SELECT * FROM events WHERE camera_id=? AND track_id=? AND type=? AND ts_alert>=?"
+                       " ORDER BY ts_alert DESC LIMIT 1", (camera_id, track_id, etype, since_ts))
+        return self._event_row(rows[0]) if rows else None
+
+    def update_event(self, eid: str, **fields) -> dict | None:
+        allowed = {"status", "reason", "note", "handled_by", "handled_ts", "snapshot", "clip"}
+        sets = {k: v for k, v in fields.items() if k in allowed}
+        if sets:
+            self._q(f"UPDATE events SET {','.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), eid))
+        return self.get_event(eid)
+
+    def purge_events_older_than(self, cutoff_ts: float) -> list[str]:
+        """Retention: delete old events and return the snapshot and clip paths so the files can be removed."""
+        rows = self._q("SELECT snapshot, clip FROM events WHERE ts_alert < ?", (cutoff_ts,))
+        self._q("DELETE FROM events WHERE ts_alert < ?", (cutoff_ts,))
+        return [p for r in rows for p in (r["snapshot"], r["clip"]) if p]
+
+    # audit
+    def audit(self, actor: str, action: str, detail: str = "") -> None:
+        self._q("INSERT INTO audit(ts,actor,action,detail) VALUES(?,?,?,?)", (time.time(), actor, action, detail))
+
+    def list_audit(self, limit: int = 200) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,))]

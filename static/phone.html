@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f17">
+<title>Festival friends</title>
+<style>
+  :root { --bg:#0b0f17; --s1:#121826; --s2:#182034; --line:#263149; --text:#e9eef7; --mute:#93a0b8; --accent:#5b8cff; --ok:#34d399; --warn:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { background:linear-gradient(90deg,#ff8a3d,#ffc857 55%,#4cc9f0); color:#1a1205; padding:14px 18px; }
+  header b { display:block; font-size:12px; letter-spacing:1.4px; text-transform:uppercase; }
+  header h1 { margin:2px 0 0; font-size:20px; }
+  main { padding:16px; max-width:520px; margin:0 auto; display:grid; gap:12px; }
+  .card { background:var(--s1); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .mute { color:var(--mute); font-size:13px; }
+  .msg { border-left:5px solid var(--ok); }
+  .msg.new { animation:flash 1.4s ease-out 2; }
+  .msg h2 { margin:0 0 4px; font-size:18px; }
+  .msg time { color:var(--mute); font-size:12px; }
+  @keyframes flash { from { box-shadow:0 0 0 5px rgba(52,211,153,.55); } to { box-shadow:0 0 0 0 transparent; } }
+  button { width:100%; padding:13px; border-radius:12px; border:1px solid var(--accent); background:var(--accent); color:#06122e; font:inherit; font-weight:700; }
+  .empty { text-align:center; padding:26px 10px; border:2px dashed var(--line); border-radius:14px; color:var(--mute); }
+  .empty b { display:block; color:var(--text); font-size:17px; margin-bottom:4px; }
+  .err { color:#fb7185; }
+</style>
+</head>
+<body>
+<header><b>Beach Please! · friends</b><h1 id="who">Loading…</h1></header>
+<main>
+  <div class="card mute" id="intro">If one of your group is lost and festival security confirms they have been found, you get a message here. Keep this page open, or turn on alerts below.</div>
+  <button id="alerts" type="button" hidden>Turn on phone alerts</button>
+  <div id="list" aria-live="polite"></div>
+  <p class="mute" style="text-align:center">Only your group's messages appear here. Nothing about faces is shared.</p>
+</main>
+<script>
+const token = location.pathname.split('/').pop();
+const $ = (s) => document.querySelector(s);
+let seen = null, state = null;
+
+function esc(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+function render(msgs, fresh) {
+  $('#list').innerHTML = msgs.length ? msgs.map((m) => `<article class="card msg${fresh.has(m.id) ? ' new' : ''}">
+      <h2>${esc(m.title)}</h2><p style="margin:0 0 6px">${esc(m.body)}</p>
+      <time>${new Date(m.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></article>`).join('')
+    : `<div class="empty"><b>No news yet</b>You will be told here if someone in your group is found.</div>`;
+}
+async function poll() {
+  try {
+    const r = await fetch(`/api/m/${encodeURIComponent(token)}`);
+    if (!r.ok) throw new Error(r.status === 404 ? 'This link is not valid any more.' : 'Cannot reach the festival server.');
+    state = await r.json();
+    $('#who').textContent = `${state.name} · ${state.group}`;
+    const ids = new Set(state.messages.map((m) => m.id));
+    const fresh = new Set(seen ? [...ids].filter((i) => !seen.has(i)) : []);
+    if (fresh.size) {
+      const m = state.messages.find((x) => fresh.has(x.id));
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      if ('Notification' in window && Notification.permission === 'granted') new Notification(m.title, { body: m.body });
+    }
+    seen = ids; render(state.messages, fresh);
+    $('#alerts').hidden = !('Notification' in window) || Notification.permission === 'granted';
+  } catch (e) { $('#list').innerHTML = `<div class="empty err"><b>${esc(e.message)}</b></div>`; }
+}
+
+// Phone alerts: browser notifications while the page is open, plus Web Push when the server has VAPID keys.
+function b64ToBytes(s) { const p = '='.repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, (c) => c.charCodeAt(0)); }
+$('#alerts').onclick = async () => {
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') return;
+  $('#alerts').hidden = true;
+  if (state && state.push_key && 'serviceWorker' in navigator && 'PushManager' in window) {
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(state.push_key) });
+      await fetch(`/api/m/${encodeURIComponent(token)}/subscribe`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sub) });
+    } catch (e) { /* push is optional: the open page still notifies */ }
+  }
+};
+poll(); setInterval(poll, 4000);
+</script>
+</body>
+</html>

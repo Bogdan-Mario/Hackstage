@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# datasets, face photos, videos, databases and models: large, licensed (CC BY-NC) or personal. Never commit.
+data/
+*.db
+*.db-wal
+*.db-shm
+*.onnx
+*.pt
+*.mp4
+
+# secrets
+.env
+.env.*
+*.pem

@@ -1,0 +1,55 @@
+# Thresholds for the non-identifying analytics (falls, crowd density, alerts).
+# Starting values from the design doc; recalibrate after the first baseline run. No magic numbers in code.
+
+analysis_fps: 8                 # frames analysed per second per camera (doc: 5 to 10)
+
+# What each kind of zone means for people lying down.
+zone_types:
+  walkway:     {analysed: true,  lying_normal: false, down_still_s: 8}
+  queue:       {analysed: true,  lying_normal: false, down_still_s: 8}
+  entrance:    {analysed: true,  lying_normal: false, down_still_s: 8}
+  bar:         {analysed: true,  lying_normal: false, down_still_s: 8}
+  camping:     {analysed: true,  lying_normal: false, down_still_s: 8}
+  beach:       {analysed: true,  lying_normal: true,  down_still_s: 20}   # needs a rapid drop AND bystander reaction
+  lawn:        {analysed: true,  lying_normal: true,  down_still_s: 20}
+  chill:       {analysed: true,  lying_normal: true,  down_still_s: 20}
+  stage_front: {analysed: false, lying_normal: false, down_still_s: 0}    # density and surge monitoring only
+
+fall:
+  fall_window_s: 1.5            # UPRIGHT to DOWN within this time counts as a rapid drop
+  confirm_s: 2.0                # down this long after a rapid drop before possible_fall is raised
+  horizontal_torso_deg: 55      # torso angle from vertical at or above this = horizontal-ish
+  sitting_leg_ratio: 0.9        # hip-to-ankle height below this x torso length = folded legs (sitting, kneeling, crouching)
+  down_max_leg_ratio: 1.0       # horizontal torso with hips this high above the ankles is bending over, not lying
+  still_speed: 0.25             # torso lengths per second at or below this = still
+  carried_speed: 0.6            # horizontal and moving faster than this = carried / crowd surfing
+  carried_above_ratio: 0.3      # raised above neighbours by this x body height = carried
+  min_keypoint_conf: 0.3        # keypoints below this confidence are ignored
+  smoothing_s: 0.75             # window for the pose label and the speed estimate
+  recover_s: 1.0                # upright or sitting this long cancels the event
+  lost_track_s: 3.0             # a down person who is not seen for this long is forgotten
+  bystander_radius: 3.0         # body heights; people within this count as bystanders
+  bystander_min: 1              # bystanders that must stop or crouch before an alert in lying-normal zones
+  dedupe_s: 60                  # no second event for the same track inside this time
+
+density:
+  update_s: 2                   # a reading per zone every 2 seconds
+  smooth_s: 10                  # median window
+  confirm_readings: 3           # consecutive readings needed before the status changes (no flicker)
+  amber_per_m2: 3.0             # site safety lead sets the real values; confirm with the organiser
+  red_per_m2: 4.5
+  hysteresis_per_m2: 0.3        # a status drops back only after density falls this far below its threshold
+  trend_window_s: 60
+
+alerts:
+  duplicate_suppress_s: 60
+  camera_offline_s: 10          # a camera with no frame for this long is shown to the operator
+  retention_hours: 24           # clips and snapshots of events are deleted after this
+  clip_before_s: 10
+  clip_after_s: 10
+  blur_faces_in_clips: true     # head regions come from pose keypoints, not from a face model
+
+roles:                          # who may do what; tokens are read from the environment, never from this file
+  viewer:   [view]
+  operator: [view, acknowledge, dispatch, false_alarm, resolve]
+  admin:    [view, acknowledge, dispatch, false_alarm, resolve, configure]

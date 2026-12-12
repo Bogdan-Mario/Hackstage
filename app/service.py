@@ -1,0 +1,178 @@
+"""Runtime hub: shared engine + watchlist, camera worker threads, alert fan-out."""
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from pathlib import Path
+
+import cv2
+
+from app.config import CONFIG, Config
+from app.db import Database
+from app.engine import FaceEngine
+from app.matcher import Watchlist
+from app.pipeline import Alert, CameraPipeline, Detection
+from app.search import SearchManager
+
+
+STREAM_MAX_W = 800
+
+
+def draw(frame, dets: list[Detection]) -> None:
+    for d in dets:
+        if d.match is None:  # bystander: neutral box, no label, nothing stored
+            cv2.rectangle(frame, d.bbox[:2], d.bbox[2:], (90, 160, 90), 1)
+            continue
+        col = (60, 60, 255) if d.match.category.value == "suspect" else (0, 165, 255)
+        cv2.rectangle(frame, d.bbox[:2], d.bbox[2:], col, 3)
+        cv2.putText(frame, f"{d.match.name} {d.match.score:.2f}", (d.bbox[0], max(d.bbox[1] - 8, 14)),
+                    cv2.FONT_HERSHEY_SIMPLEX, .7, col, 2)
+
+
+class CameraWorker(threading.Thread):
+    def __init__(self, cam_id: str, source: str, hub: "Hub", stride: int = 3):
+        super().__init__(daemon=True, name=f"cam-{cam_id}")
+        self.cam_id, self.source, self.hub, self.stride = cam_id, source, hub, stride
+        self.stop_event = threading.Event()
+        self.pipeline = CameraPipeline(cam_id, hub.watchlist, hub.on_alert, hub.config)
+        self._jpg: bytes = b""
+        self._seq = 0
+        self.fps = 0.0
+        self.status = "starting"
+        self.last_frame_ts = 0.0   # wall clock of the last decoded frame (health panel, offline detection)
+        self.reconnects = 0        # how many times a dropped live stream was re-opened
+        self.latency_ms = 0.0      # time spent analysing the last analysed frame
+
+    def latest(self) -> tuple[int, bytes]:
+        return self._seq, self._jpg
+
+    def _open(self):
+        src = int(self.source) if self.source.isdigit() else self.source
+        return cv2.VideoCapture(src), isinstance(src, str) and Path(src).is_file()
+
+    def run(self) -> None:
+        cap, is_file = self._open()
+        if not cap.isOpened():
+            self.status = "error: cannot open source"
+            return
+        src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        i, dets, t_fps, n = 0, [], time.time(), 0
+        self.status = "running"
+        while not self.stop_event.is_set():
+            t0 = time.time()
+            ok, frame = cap.read()
+            if not ok:
+                if is_file:  # loop demo files
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    continue
+                # a live stream dropped: keep trying (and count it for the health panel) instead of giving up
+                self.status = "reconnecting"
+                cap.release()
+                while not self.stop_event.wait(2.0):
+                    cap, _ = self._open()
+                    if cap.isOpened():
+                        self.reconnects += 1
+                        self.status = "running"
+                        break
+                if self.stop_event.is_set():
+                    break
+                continue
+            self.last_frame_ts = time.time()
+            if i % self.stride == 0:
+                t_a = time.time()
+                with self.hub.engine_lock:
+                    faces = self.hub.engine.analyze(frame)
+                self.hub.faces_checked += len(faces)
+                dets = self.pipeline.process(frame, faces, i / src_fps)
+                self.latency_ms = (time.time() - t_a) * 1000
+            draw(frame, dets)
+            fh, fw = frame.shape[:2]
+            if fw > STREAM_MAX_W:  # keep the browser stream light; detection ran on the full frame
+                frame = cv2.resize(frame, (STREAM_MAX_W, int(fh * STREAM_MAX_W / fw)), interpolation=cv2.INTER_AREA)
+            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 60])
+            if ok:
+                self._jpg, self._seq = buf.tobytes(), self._seq + 1
+            i += 1
+            n += 1
+            if time.time() - t_fps >= 2:
+                self.fps, n, t_fps = n / (time.time() - t_fps), 0, time.time()
+            if is_file:  # pace files at real time
+                time.sleep(max(0.0, 1 / src_fps - (time.time() - t0)))
+        cap.release()
+
+
+class Hub:
+    def __init__(self, config: Config = CONFIG, engine: FaceEngine | None = None):
+        self.config = config
+        self.db = Database(config.db_path)
+        self.engine = engine or FaceEngine(config)
+        self.engine_lock = threading.Lock()
+        self.watchlist = Watchlist(config)
+        for p in self.db.load_persons():
+            self.watchlist.add(p)
+        self.search = SearchManager(self.engine, self.engine_lock)
+        self.cameras: dict[str, CameraWorker] = {}
+        self.faces_checked = 0  # counter only: faces are compared in memory and then discarded
+        self.started = time.time()
+        self._listeners: set[asyncio.Queue] = set()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        Path(config.snapshot_dir).mkdir(parents=True, exist_ok=True)
+
+    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+
+    def subscribe(self) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue(maxsize=100)
+        self._listeners.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue) -> None:
+        self._listeners.discard(q)
+
+    def on_alert(self, a: Alert) -> None:  # runs on a camera thread
+        snap = Path(self.config.snapshot_dir) / f"{a.id}.jpg"
+        snap.write_bytes(a.snapshot_jpg)
+        row = dict(id=a.id, ts=a.ts, camera=a.camera, person_id=a.match.person_id, name=a.match.name,
+                   category=a.match.category.value, case_id=a.match.case_id, score=round(a.match.score, 3),
+                   confidence=a.match.confidence.value, snapshot=str(snap), status="pending",
+                   attr_check=a.attr_check or None)
+        self.db.save_alert(row)
+        self.db.audit("system", "alert", f"{a.id} {a.match.name} {a.match.score:.2f}")
+        if self._loop:
+            for q in list(self._listeners):
+                self._loop.call_soon_threadsafe(self._offer, q, row)
+
+    @staticmethod
+    def _offer(q: asyncio.Queue, row: dict) -> None:
+        try:
+            q.put_nowait(row)
+        except asyncio.QueueFull:
+            pass
+
+    def add_camera(self, cam_id: str, source: str, stride: int = 3) -> CameraWorker:
+        if cam_id in self.cameras:
+            raise ValueError(f"camera {cam_id!r} already exists")
+        w = CameraWorker(cam_id, source, self, stride)
+        self.cameras[cam_id] = w
+        w.start()
+        return w
+
+    def remove_camera(self, cam_id: str) -> bool:
+        w = self.cameras.pop(cam_id, None)
+        if w:
+            w.stop_event.set()
+        return w is not None
+
+    def purge_expired(self) -> int:
+        cutoff = time.time() - self.config.snapshot_retention_hours * 3600
+        paths = self.db.purge_alerts_older_than(cutoff)
+        for p in paths:
+            Path(p).unlink(missing_ok=True)
+        if paths:
+            self.db.audit("system", "retention_purge", f"{len(paths)} alerts")
+        return len(paths)
+
+    def shutdown(self) -> None:
+        for w in self.cameras.values():
+            w.stop_event.set()

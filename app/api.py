@@ -1,0 +1,594 @@
+"""HTTP API + dashboard. Run: uvicorn app.api:app  (HS_DEMO=1 loads demo watchlist + synthetic camera)."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import secrets
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import cv2
+import numpy as np
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.analytics import events as ev_mod
+from app.analytics.config import load_config as load_analytics_config
+from app.attributes import clean_attrs
+from app.config import CONFIG
+from app.enroll import EnrolError, embedding_from_image, enrol, enrol_folder
+from app.matcher import Category
+from app.notify import on_confirmed
+from app.service import Hub
+
+MAX_UPLOAD = 10 * 1024 * 1024
+TOKEN = os.environ.get("HS_TOKEN", "")  # optional shared operator token
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def auth(request: Request) -> str:
+    """Optional token auth; returns the operator name used in the audit log."""
+    if TOKEN and (request.headers.get("x-token") or request.query_params.get("token")) != TOKEN:
+        raise HTTPException(401, "invalid or missing token")
+    return request.headers.get("x-operator") or request.query_params.get("operator") or "operator"
+
+
+def get_hub(request: Request) -> Hub:
+    return request.app.state.hub
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    hub = getattr(app.state, "hub", None) or Hub(CONFIG)
+    app.state.hub = hub
+    hub.bind_loop(asyncio.get_running_loop())
+    hub.purge_expired()
+    if os.environ.get("HS_DEMO") == "1":
+        # HS_DEMO_WATCHLIST / HS_DEMO_VIDEO swap in other demo data (e.g. the ChokePoint set), paths relative to the repo.
+        demo = ROOT / os.environ.get("HS_DEMO_WATCHLIST", "data/demo/watchlist")
+        if len(hub.watchlist) == 0 and demo.exists():
+            for p in enrol_folder(hub.engine, hub.watchlist, demo):
+                hub.db.save_person(p)
+        video = ROOT / os.environ.get("HS_DEMO_VIDEO", "data/video/synthetic_gate.mp4")
+        if video.exists() and "gate-1" not in hub.cameras:
+            hub.add_camera("gate-1", str(video))
+
+    async def janitor():
+        while True:
+            await asyncio.sleep(3600)
+            hub.purge_expired()
+
+    task = asyncio.create_task(janitor())
+    yield
+    task.cancel()
+    hub.shutdown()
+
+
+app = FastAPI(title="Hackstage", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(ROOT / "static/index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/health")
+def health(hub: Hub = Depends(get_hub)):
+    return {"ok": True, "watchlist": len(hub.watchlist), "cameras": len(hub.cameras)}
+
+
+# ---- watchlist ----
+@app.get("/api/persons")
+def persons(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    return [{"id": p.id, "name": p.name, "category": p.category.value, "case_id": p.case_id,
+             "photos": len(p.embeddings), "attrs": p.attrs} for p in hub.watchlist.people()]
+
+
+@app.post("/api/persons", status_code=201)
+async def add_person(name: str = Form(...), category: Category = Form(...), case_id: str = Form(""),
+                     height_cm: str = Form(""), hair: str = Form(""), eyes: str = Form(""),
+                     files: list[UploadFile] = File(...), hub: Hub = Depends(get_hub),
+                     actor: str = Depends(auth)):
+    try:
+        attrs = clean_attrs(height_cm, hair, eyes)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    imgs = []
+    for f in files[:10]:
+        raw = await f.read()
+        if len(raw) > MAX_UPLOAD:
+            raise HTTPException(413, "photo too large (max 10 MB)")
+        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            raise HTTPException(422, f"{f.filename}: not a readable image")
+        imgs.append(img)
+    try:
+        with hub.engine_lock:
+            p = enrol(hub.engine, hub.watchlist, name.strip(), category, imgs, case_id.strip(), attrs=attrs)
+    except EnrolError as e:
+        raise HTTPException(422, str(e))
+    hub.db.save_person(p)
+    hub.db.audit(actor, "enrol", f"{p.id} {p.name} {p.category.value} photos={len(imgs)}")
+    return {"id": p.id, "name": p.name, "category": p.category.value, "photos": len(imgs), "attrs": p.attrs}
+
+
+@app.delete("/api/persons/{pid}")
+def delete_person(pid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    if not hub.watchlist.remove(pid):
+        raise HTTPException(404, "no such person")
+    hub.db.delete_person(pid)
+    hub.db.audit(actor, "remove_person", pid)
+    return {"ok": True}
+
+
+# ---- alerts ----
+@app.get("/api/alerts")
+def alerts(limit: int = 100, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    return hub.db.list_alerts(min(limit, 500))
+
+
+@app.post("/api/alerts/{aid}/{decision}")
+def review(aid: str, decision: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    statuses = {"confirm": "confirmed", "dismiss": "dismissed", "reopen": "pending"}  # reopen = undo
+    if decision not in statuses:
+        raise HTTPException(404, "decision must be confirm, dismiss or reopen")
+    row = hub.db.review_alert(aid, statuses[decision], actor)
+    if row is None:
+        raise HTTPException(404, "no such alert")
+    hub.db.audit(actor, decision, aid)
+    if decision == "confirm":  # a human has verified the sighting: only now are friends told
+        told = on_confirmed(hub.db, row)
+        if told:
+            hub.db.audit("system", "notify_friends", f"{aid} {row['name']} friends={told}")
+        row["friends_notified"] = told
+    return row
+
+
+# ---- friend groups ----
+class MemberIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    person_id: str | None = None   # link to a watchlist person: if that person is found, the others are told
+    photo_b64: str | None = None   # optional ID photo (jpeg/png), shown on the group card
+
+
+class GroupIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    members: list[MemberIn] = Field(min_length=2, max_length=12)
+
+
+def _member_photo(b64: str | None) -> bytes | None:
+    if not b64:
+        return None
+    try:
+        raw = base64.b64decode(b64.split(",")[-1], validate=False)
+        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            raise ValueError
+        h, w = img.shape[:2]
+        s = 200 / max(h, w)
+        ok, buf = cv2.imencode(".jpg", cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else img,
+                               [cv2.IMWRITE_JPEG_QUALITY, 85])
+        return buf.tobytes() if ok else None
+    except Exception:
+        raise HTTPException(422, "member photo is not a readable image")
+
+
+@app.get("/api/groups")
+def list_groups(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    on_list = {p.id for p in hub.watchlist.people()}
+    groups = hub.db.list_groups()
+    for g in groups:
+        for m in g["members"]:
+            m["on_watchlist"] = m["person_id"] in on_list
+    return groups
+
+
+@app.post("/api/groups", status_code=201)
+def create_group(body: GroupIn, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    known = {p.id for p in hub.watchlist.people()}
+    members = []
+    for m in body.members:
+        if m.person_id and m.person_id not in known:
+            raise HTTPException(422, f"{m.name}: that watchlist person no longer exists")
+        members.append({"id": secrets.token_hex(4), "name": m.name.strip(), "person_id": m.person_id or None,
+                        "token": secrets.token_urlsafe(9), "photo": _member_photo(m.photo_b64)})
+    gid = secrets.token_hex(4)
+    hub.db.create_group(gid, body.name.strip(), members)
+    hub.db.audit(actor, "create_group", f"{gid} {body.name.strip()} members={len(members)}")
+    return next(g for g in hub.db.list_groups() if g["id"] == gid)
+
+
+@app.delete("/api/groups/{gid}")
+def delete_group(gid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    if not hub.db.delete_group(gid):
+        raise HTTPException(404, "no such group")
+    hub.db.audit(actor, "delete_group", gid)
+    return {"ok": True}
+
+
+@app.get("/api/members/{mid}/photo.jpg")
+def member_photo(mid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    jpg = hub.db.member_photo(mid)
+    if not jpg:
+        raise HTTPException(404, "no photo")
+    return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
+
+@app.get("/api/notifications")
+def notifications(limit: int = 100, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    return hub.db.list_notifications(min(limit, 500))
+
+
+# ---- safety events (falls etc., non-identifying) and roles ----
+ANALYTICS = load_analytics_config()
+ROLE_TOKENS = {"viewer": os.environ.get("HS_TOKEN_VIEWER", ""), "operator": os.environ.get("HS_TOKEN_OPERATOR", ""),
+               "admin": os.environ.get("HS_TOKEN_ADMIN", "") or TOKEN}
+
+
+def role_of(request: Request) -> str:
+    """viewer / operator / admin from the token. With no tokens configured everyone is admin (local demo)."""
+    configured = {r: t for r, t in ROLE_TOKENS.items() if t}
+    if not configured:
+        return "admin"
+    supplied = request.headers.get("x-token") or request.query_params.get("token") or ""
+    for role, tok in configured.items():
+        if secrets.compare_digest(supplied, tok):
+            return role
+    raise HTTPException(401, "invalid or missing token")
+
+
+def need(permission: str):
+    def dep(request: Request) -> str:
+        role = role_of(request)
+        if permission not in ANALYTICS["roles"][role]:
+            raise HTTPException(403, f"your role ({role}) cannot {permission.replace('_', ' ')}")
+        return request.headers.get("x-operator") or request.query_params.get("operator") or role
+    return dep
+
+
+class ActionIn(BaseModel):
+    reason: str | None = None
+    note: str | None = Field(default=None, max_length=200)
+
+
+class SimulateIn(BaseModel):
+    camera_id: str = Field(default="demo-cam", max_length=32)
+    zone: str = Field(default="walkway-north", max_length=40)
+    zone_type: str = "walkway"
+    type: str = "person_down_still"
+
+
+@app.get("/api/me")
+def me(request: Request):
+    role = role_of(request)
+    return {"role": role, "can": ANALYTICS["roles"][role], "false_alarm_reasons": ev_mod.FALSE_ALARM_REASONS}
+
+
+@app.get("/api/events")
+def list_events(status: str = "open", limit: int = 200, hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    return hub.db.list_events(None if status == "all" else status, min(limit, 500))
+
+
+@app.get("/api/events/{eid}")
+def get_event(eid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    row = hub.db.get_event(eid)
+    if not row:
+        raise HTTPException(404, "no such event")
+    return {**row, "spec": ev_mod.to_spec(row)}
+
+
+@app.get("/api/events/{eid}/snapshot.jpg")
+def event_snapshot(eid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    row = hub.db.get_event(eid)
+    if not row or not row["snapshot"] or not Path(row["snapshot"]).exists():
+        raise HTTPException(404, "snapshot not found (may have expired)")
+    hub.db.audit(actor, "view_event_snapshot", eid)
+    return FileResponse(row["snapshot"], media_type="image/jpeg")
+
+
+@app.get("/api/events/{eid}/clip.mp4")
+def event_clip(eid: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    row = hub.db.get_event(eid)
+    if not row or not row["clip"] or not Path(row["clip"]).exists():
+        raise HTTPException(404, "clip not found (may have expired)")
+    hub.db.audit(actor, "view_event_clip", eid)
+    return FileResponse(row["clip"], media_type="video/mp4")
+
+
+@app.post("/api/events/simulate", status_code=201)
+def simulate_event(body: SimulateIn, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    """Demo helper: injects a clearly labelled simulated event so the operator workflow can be shown without a pose model."""
+    if body.zone_type not in ANALYTICS["zone_types"] or body.type not in ("person_down_still", "possible_fall"):
+        raise HTTPException(422, "unknown zone type or event type")
+    now = time.time()
+    rule = ANALYTICS["zone_types"][body.zone_type]
+    row = ev_mod.ingest(hub.db, ANALYTICS, {
+        "event_id": f"evt-sim-{int(now * 1000)}", "type": body.type, "camera_id": body.camera_id, "zone": body.zone,
+        "zone_type": body.zone_type, "ts_start": now - rule["down_still_s"], "ts_alert": now,
+        "duration_s": float(rule["down_still_s"]), "confidence": 0.8, "track_id": secrets.randbelow(10_000),
+        "bbox": [400, 280, 140, 64]})
+    row = hub.db.update_event(row["id"], note="simulated for demo")
+    hub.db.audit(actor, "event_simulated", row["id"])
+    return row
+
+
+@app.post("/api/events/{eid}/{action}")
+def event_action(eid: str, action: str, request: Request, body: ActionIn | None = None, hub: Hub = Depends(get_hub)):
+    if action not in ev_mod.ACTIONS:
+        raise HTTPException(404, f"action must be one of {', '.join(ev_mod.ACTIONS)}")
+    actor = need(action)(request)
+    body = body or ActionIn()
+    try:
+        row = ev_mod.act(hub.db, eid, action, actor, body.reason, body.note)
+    except ev_mod.EventError as e:
+        raise HTTPException(e.status, e.message)
+    out = dict(row)
+    if action == "dispatch":  # always an operator action; the system never dispatches by itself
+        url = os.environ.get("HS_DISPATCH_WEBHOOK", "")
+        out["webhook"] = ev_mod.post_webhook(url, ev_mod.dispatch_payload(row, actor)) if url else "no webhook configured"
+        hub.db.audit(actor, "event_dispatch_webhook", f"{eid} {out['webhook']}")
+    return out
+
+
+@app.get("/api/camera-health")
+def camera_health(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    now, limit = time.time(), ANALYTICS["alerts"]["camera_offline_s"]
+    out = []
+    for c in hub.cameras.values():
+        age = None if not c.last_frame_ts else round(now - c.last_frame_ts, 1)
+        out.append({"id": c.cam_id, "status": c.status, "fps": round(c.fps, 1), "last_frame_age_s": age,
+                    "reconnects": c.reconnects, "latency_ms": round(c.latency_ms),
+                    "offline": c.status.startswith(("error", "reconnecting")) or age is None or age > limit})
+    return out
+
+
+# ---- friend's phone (open with the member's private link, no operator login) ----
+@app.get("/m/{token}")
+def phone_page(token: str):
+    return FileResponse(ROOT / "static/phone.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(ROOT / "static/sw.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/api/m/{token}")
+def phone_feed(token: str, hub: Hub = Depends(get_hub)):
+    me = hub.db.member_by_token(token)
+    if not me:
+        raise HTTPException(404, "unknown link")
+    msgs = [n for n in hub.db.list_notifications(50, me["id"]) if n["channel"] == "inbox"]
+    return {"name": me["name"], "group": me["group_name"], "push": bool(me["push_sub"]),
+            "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""), "messages": msgs}
+
+
+@app.post("/api/m/{token}/subscribe")
+async def phone_subscribe(token: str, request: Request, hub: Hub = Depends(get_hub)):
+    sub = await request.json()
+    if not isinstance(sub, dict) or not str(sub.get("endpoint", "")).startswith("https://"):
+        raise HTTPException(422, "not a push subscription")
+    if not hub.db.set_push_sub(token, json.dumps(sub)):
+        raise HTTPException(404, "unknown link")
+    return {"ok": True}
+
+
+@app.get("/api/alerts/{aid}/snapshot.jpg")
+def snapshot(aid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    row = next((a for a in hub.db.list_alerts(500) if a["id"] == aid), None)
+    if not row or not row["snapshot"] or not Path(row["snapshot"]).exists():
+        raise HTTPException(404, "snapshot not found (may have expired)")
+    hub.db.audit(actor, "view_snapshot", aid)
+    return FileResponse(row["snapshot"], media_type="image/jpeg")
+
+
+@app.get("/api/persons/{pid}/thumb.jpg")
+def person_thumb(pid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    """Small face crop of the enrolled reference, shown next to alerts so operators can compare."""
+    from fastapi.responses import Response
+    p = next((p for p in hub.watchlist.people() if p.id == pid), None)
+    if not p or not p.thumb:
+        raise HTTPException(404, "no thumbnail")
+    return Response(p.thumb, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
+
+@app.get("/api/stats")
+def stats(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    counts = hub.db.alert_counts()
+    people = hub.watchlist.people()
+    return {
+        "cameras_total": len(hub.cameras),
+        "cameras_online": sum(1 for c in hub.cameras.values() if c.status == "running"),
+        "watchlist": len(people),
+        "missing": sum(1 for p in people if p.category is Category.MISSING),
+        "suspect": sum(1 for p in people if p.category is Category.SUSPECT),
+        "alerts_pending": counts.get("pending", 0),
+        "alerts_confirmed": counts.get("confirmed", 0),
+        "alerts_dismissed": counts.get("dismissed", 0),
+        "faces_checked": hub.faces_checked,
+        "uptime_s": int(time.time() - hub.started),
+    }
+
+
+@app.get("/api/cases")
+def cases(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    seen = hub.db.cases()
+    out = []
+    for p in hub.watchlist.people():
+        c = seen.get(p.id, {})
+        out.append({"id": p.id, "name": p.name, "category": p.category.value, "case_id": p.case_id,
+                    "sightings": c.get("sightings", 0), "last_ts": c.get("last_ts"),
+                    "last_camera": c.get("last_camera"), "pending": c.get("pending", 0),
+                    "confirmed": c.get("confirmed", 0), "dismissed": c.get("dismissed", 0)})
+    out.sort(key=lambda x: (x["last_ts"] is None, -(x["last_ts"] or 0)))
+    return out
+
+
+@app.get("/api/audit")
+def audit(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    return hub.db.list_audit()
+
+
+# ---- cameras ----
+class CameraIn(BaseModel):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,32}$")
+    source: str  # file path, rtsp:// URL or webcam index
+    stride: int = 3
+
+
+def valid_source(src: str) -> bool:
+    """Webcam index, network stream URL, or a video file inside data/video (no arbitrary local paths)."""
+    src = src.strip()
+    if src.isdigit() and int(src) < 16:
+        return True
+    if src.lower().startswith(("rtsp://", "rtsps://", "http://", "https://")):
+        return True
+    try:
+        p = (ROOT / src).resolve() if not Path(src).is_absolute() else Path(src).resolve()
+        return p.is_file() and (ROOT / "data/video").resolve() in p.parents
+    except OSError:
+        return False
+
+
+@app.get("/api/cameras")
+def cameras(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    return [{"id": c.cam_id, "source": c.source, "status": c.status, "fps": round(c.fps, 1)}
+            for c in hub.cameras.values()]
+
+
+@app.post("/api/cameras", status_code=201)
+def add_camera(cam: CameraIn, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    if not valid_source(cam.source):
+        raise HTTPException(422, "source must be a webcam index, rtsp/http URL, or a video file under data/video")
+    try:
+        hub.add_camera(cam.id, cam.source, max(1, min(cam.stride, 30)))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    hub.db.audit(actor, "add_camera", f"{cam.id} {cam.source}")
+    return {"ok": True}
+
+
+@app.delete("/api/cameras/{cid}")
+def remove_camera(cid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    if not hub.remove_camera(cid):
+        raise HTTPException(404, "no such camera")
+    hub.db.audit(actor, "remove_camera", cid)
+    return {"ok": True}
+
+
+@app.get("/stream/{cid}.mjpg")
+async def stream(cid: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    cam = hub.cameras.get(cid)
+    if not cam:
+        raise HTTPException(404, "no such camera")
+
+    async def gen():
+        last = -1
+        while cid in hub.cameras:
+            seq, jpg = cam.latest()
+            if seq != last and jpg:
+                last = seq
+                yield b"--f\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+            await asyncio.sleep(0.08)
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=f")
+
+
+@app.websocket("/ws")
+async def ws(sock: WebSocket):
+    if TOKEN and sock.query_params.get("token") != TOKEN:
+        await sock.close(code=4401)
+        return
+    hub: Hub = sock.app.state.hub
+    await sock.accept()
+    q = hub.subscribe()
+    try:
+        while True:
+            await sock.send_json(await q.get())
+    except WebSocketDisconnect:
+        pass
+    finally:
+        hub.unsubscribe(q)
+
+
+# ---- footage search ("find this lost person in recorded video") ----
+VIDEO_DIR = ROOT / "data/video"
+VIDEO_EXT = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
+
+
+def video_path(name: str) -> Path:
+    """Plain filenames inside data/video only: no separators, no traversal."""
+    if name != Path(name).name or Path(name).suffix.lower() not in VIDEO_EXT or name.startswith(("_", ".")):
+        raise HTTPException(422, "invalid video name")
+    p = VIDEO_DIR / name
+    if not p.is_file():
+        raise HTTPException(404, "no such video")
+    return p
+
+
+@app.get("/api/videos")
+def videos(actor: str = Depends(auth)):
+    out = []
+    files = sorted(VIDEO_DIR.glob("*"), key=lambda p: (not p.name.startswith("synthetic"), p.name)) if VIDEO_DIR.exists() else []
+    for p in files:
+        if p.suffix.lower() in VIDEO_EXT and not p.name.startswith(("_", ".")) and p.name != "annotated.mp4":
+            cap = cv2.VideoCapture(str(p))
+            dur = (cap.get(cv2.CAP_PROP_FRAME_COUNT) / (cap.get(cv2.CAP_PROP_FPS) or 25.0)) if cap.isOpened() else 0
+            cap.release()
+            out.append({"name": p.name, "duration": round(dur, 1)})
+    return out
+
+
+@app.get("/api/videos/{name}/file")
+def video_file(name: str, actor: str = Depends(auth)):
+    return FileResponse(video_path(name))
+
+
+@app.post("/api/search", status_code=202)
+async def start_search(video: str = Form(...), threshold: float = Form(0.45),
+                       files: list[UploadFile] = File(...), hub: Hub = Depends(get_hub),
+                       actor: str = Depends(auth)):
+    path = video_path(video)
+    if not 0.3 <= threshold <= 0.9:
+        raise HTTPException(422, "threshold must be between 0.3 and 0.9")
+    embs = []
+    for f in files[:10]:
+        raw = await f.read()
+        if len(raw) > MAX_UPLOAD:
+            raise HTTPException(413, "photo too large (max 10 MB)")
+        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            raise HTTPException(422, f"{f.filename}: not a readable image")
+        try:
+            with hub.engine_lock:
+                embs.append(embedding_from_image(hub.engine, img))
+        except EnrolError as e:
+            raise HTTPException(422, f"{f.filename}: {e}")
+    job = hub.search.start(embs, str(path), threshold)
+    job.video = path.name
+    hub.db.audit(actor, "footage_search", f"job={job.id} video={path.name} photos={len(embs)} thr={threshold}")
+    return {"job": job.id}
+
+
+@app.get("/api/search/{job_id}")
+def search_status(job_id: str, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    job = hub.search.jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "no such search")
+    return job.public()
+
+
+@app.get("/api/search/{job_id}/thumb/{index}.jpg")
+def search_thumb(job_id: str, index: int, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    from fastapi.responses import Response
+    data = hub.search.thumb(job_id, index)
+    if not data:
+        raise HTTPException(404, "no such sighting")
+    return Response(data, media_type="image/jpeg")
