@@ -287,7 +287,7 @@
     font-weight: 700;
   }
 
-  main { padding: 18px 22px 44px; max-width: 1540px; margin: 0 auto; }
+  main { padding: 18px 22px 44px; max-width: 2200px; margin: 0 auto; }
   .view { display: none; }
   .view.on { display: block; }
 
@@ -735,7 +735,20 @@
   .alert .actions { grid-column: 1 / -1; grid-row: 6; flex-direction: row; gap: 6px; align-self: stretch; }
   .alert .actions .btn { flex: 1; padding: 6px 8px; }
 
+  /* ---------- Safety events: same balance as the live monitor ---------- */
+  .earlier { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 12px; display: grid; gap: 4px; }
+  .earlier summary { cursor: pointer; color: var(--em-text); font-weight: 600; margin-bottom: 6px; }
+  .earlier .btn { margin-top: 8px; }
+  #view-safety, #view-safety .two { max-width: none; }
+  #view-safety .two { display: flex; flex-direction: column; gap: 18px; }
+  #view-safety .two > .stack:first-child { align-content: start; }
+  #events { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
+  #events .card { padding: 14px; }
+  #events .evt img { width: 100%; max-height: 42vh; object-fit: contain; background: #0b080e; border: 1px solid var(--line-hi); }
+  #view-safety .two > .stack:last-child { order: -1; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+
   @media (max-width: 1100px) {
+    #events, #view-safety .two > .stack:last-child { grid-template-columns: 1fr; }
     .live, .two, .steps, .how { grid-template-columns: 1fr; }
     .live > div:last-child { position: static; }
     .alerts { max-height: none; }
@@ -1286,6 +1299,18 @@ function eventCard(e) {
       ['new', 'acknowledged'].includes(e.status) && can('dispatch') ? btn('Dispatch medic', 'dispatch', 'primary') : '',
       can('resolve') ? btn('Resolve', 'resolve', 'ok') : '', can('false_alarm') && e.status !== 'dispatched' ? reasons : ''));
 }
+function eventGroup(list) {
+  const card = eventCard(list[0]);                       // newest first from the API
+  if (list.length < 2) return card;
+  const rest = list.slice(1), can = me.can.includes('resolve');
+  const all = can ? el('button', { class: 'btn small ok', type: 'button', onclick: async () => {
+    try { await Promise.all(rest.map((e) => api(`/api/events/${enc(e.id)}/resolve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }))); loadSafety(); }
+    catch (x) { toast(x.message, 'bad'); } } }, `Resolve ${rest.length} earlier`) : '';
+  card.append(el('details', { class: 'earlier' },
+    el('summary', {}, `${rest.length} earlier alert${rest.length > 1 ? 's' : ''} like this on ${list[0].camera_id}`),
+    ...rest.map((e) => el('div', { class: 'mono mute' }, `${clock(e.ts_alert)}, ${ago(e.ts_alert)} · ${Math.round((e.confidence || 0) * 100)}% sure`)), all));
+  return card;
+}
 async function loadSafety() {
   try {
     me = await api('/api/me');
@@ -1299,7 +1324,8 @@ async function loadSafety() {
         el('dt', {}, 'Trend'), el('dd', {}, `${d.trend_per_min > 0 ? '+' : ''}${d.trend_per_min} people per minute`)),
       d.assumed ? el('div', { class: 'mute' }, 'Demo floor size: assumed, not measured on site.') : ''))
       : [el('div', { class: 'mute' }, 'No zones on the running cameras (see configs/zones.yaml)')]));
-    $('#events').replaceChildren(...(evs.length ? evs.map(eventCard) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls and people lying still appear here.')]));
+    const groups = new Map(); for (const e of evs) { const k = e.camera_id + '|' + e.type; (groups.get(k) || groups.set(k, []).get(k)).push(e); }
+    $('#events').replaceChildren(...(evs.length ? [...groups.values()].map(eventGroup) : [el('div', { class: 'empty' }, el('b', {}, 'Nothing needs attention'), 'Falls and people lying still appear here.')]));
     $('#health').replaceChildren(...(health.length ? health.map((h) => el('div', { class: 'hcam' + (h.offline ? ' off' : '') }, el('b', {}, h.id), el('span', {}, h.offline ? 'OFFLINE' : `${h.fps} fps · ${h.latency_ms} ms`), el('span', { class: 'mute' }, `reconnects ${h.reconnects}`))) : [el('div', { class: 'mute' }, 'No cameras running')]));
     $('#roleline').textContent = `You are signed in as: ${me.role}`;
     $('#simevt').hidden = !me.can.includes('configure');
