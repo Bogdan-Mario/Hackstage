@@ -5,11 +5,12 @@ dropped after `lost_track_s`; nothing is matched across cameras.
 """
 from __future__ import annotations
 
+import os
 import threading
 
 import numpy as np
 
-import app.cuda_setup  # noqa: F401  (registers the pip-installed CUDA DLLs; must precede onnxruntime)
+from app import accel
 from app.analytics.fall import Obs
 
 
@@ -52,10 +53,17 @@ class PoseBackend:
     """Detect people and their keypoints in a frame. Models download on first use (see docs/LICENCES.md)."""
 
     def __init__(self, mode: str = "lightweight", device: str | None = None, min_person_score: float = 0.3):
-        import os
-        device = device or os.environ.get("HS_DEVICE", "cuda")
         from rtmlib import Body
-        self._body = Body(mode=mode, backend="onnxruntime", device=device)
+        # rtmlib downloads the models and does the pre/post-processing; its sessions are then replaced by ones on the
+        # device app/accel.py picks for each part (the person detector and the keypoint model like different devices).
+        self._body = Body(mode=mode, backend="onnxruntime", device="cpu")
+        if device and device != "cpu":   # explicit request (scripts): same meaning as HS_DEVICE_POSE(_DET)
+            os.environ["HS_DEVICE_POSE"] = os.environ["HS_DEVICE_POSE_DET"] = device
+        if device != "cpu":
+            for tool, role in ((self._body.det_model, "pose_det"), (self._body.pose_model, "pose")):
+                tool.session = accel.make_session(tool.onnx_model, role)
+        else:
+            accel.note("pose_det", "cpu"); accel.note("pose", "cpu")
         self.min_person_score = min_person_score
         self._lock = threading.Lock()   # the fall and density watchers share one model
 

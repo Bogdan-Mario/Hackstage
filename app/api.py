@@ -24,7 +24,8 @@ from app.config import CONFIG
 from app.enroll import EnrolError, embedding_from_image, enrol, enrol_folder
 from app.matcher import Category
 from app.notify import on_confirmed
-from app.service import Hub
+from app import accel
+from app.service import STREAM_FPS, Hub
 
 MAX_UPLOAD = 10 * 1024 * 1024
 TOKEN = os.environ.get("HS_TOKEN", "")  # optional shared operator token
@@ -92,7 +93,7 @@ def index():
 
 @app.get("/api/health")
 def health(hub: Hub = Depends(get_hub)):
-    return {"ok": True, "watchlist": len(hub.watchlist), "cameras": len(hub.cameras)}
+    return {"ok": True, "watchlist": len(hub.watchlist), "cameras": len(hub.cameras), "devices": accel.summary()}
 
 
 # ---- watchlist ----
@@ -548,7 +549,7 @@ async def stream(cid: str, hub: Hub = Depends(get_hub), actor: str = Depends(aut
             if seq != last and jpg:
                 last = seq
                 yield b"--f\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
-            await asyncio.sleep(0.08)
+            await asyncio.sleep(0.5 / STREAM_FPS)   # poll at twice the encode rate: new frames go out promptly
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=f")
 

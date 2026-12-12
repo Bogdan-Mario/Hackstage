@@ -1,0 +1,7 @@
+# Intel GPU / NPU acceleration (OpenVINO), used instead of the plain onnxruntime from requirements.txt.
+# scripts/start.sh python installs it automatically when it finds an Intel GPU or NPU (or with --intel). By hand:
+#   pip install -r requirements.txt && pip uninstall -y onnxruntime && pip install --force-reinstall -r requirements-intel.txt
+# Both packages provide the same `onnxruntime` module, so only one may be installed. The Intel iGPU also needs the
+# compute runtime from the OS (Arch: intel-compute-runtime, Ubuntu: intel-opencl-icd); the NPU needs the intel_vpu
+# kernel driver (in Linux 6.8+, plus the NPU user-space driver). app/accel.py picks the devices.
+onnxruntime-openvino>=1.22
