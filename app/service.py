@@ -45,6 +45,10 @@ class CameraWorker(threading.Thread):
         self.reconnects = 0        # how many times a dropped live stream was re-opened
         self.latency_ms = 0.0      # time spent analysing the last analysed frame
         self._raw: tuple = (None, 0)   # latest undrawn frame and a counter, for the fall watcher
+        # HS_FACE_CAMS="gate-1,door-crowd": only these cameras run face matching (empty = all). Cameras that exist for
+        # falls, bags, tampering or panic have no use for it, and face analysis is the heaviest thing the app does.
+        face_cams = [c for c in os.environ.get("HS_FACE_CAMS", "").split(",") if c]
+        self.faces_on = not face_cams or cam_id in face_cams
 
     def raw_frame(self):
         return self._raw
@@ -85,10 +89,14 @@ class CameraWorker(threading.Thread):
                 continue
             self.last_frame_ts = time.time()
             self._raw = (frame.copy() if self.cam_id in self.hub.fall_workers or self.cam_id in self.hub.density_workers or self.cam_id in self.hub.bag_workers else None, self._raw[1] + 1)
-            if i % self.stride == 0:
+            if self.faces_on and i % self.stride == 0 and self.hub.engine_lock.acquire(blocking=False):
+                # Never wait for the shared face engine: if another camera is using it, skip this frame so the video
+                # keeps moving (the face check simply runs a little less often on a busy machine).
                 t_a = time.time()
-                with self.hub.engine_lock:
+                try:
                     faces = self.hub.engine.analyze(frame)
+                finally:
+                    self.hub.engine_lock.release()
                 self.hub.faces_checked += len(faces)
                 dets = self.pipeline.process(frame, faces, i / src_fps)
                 self.latency_ms = (time.time() - t_a) * 1000

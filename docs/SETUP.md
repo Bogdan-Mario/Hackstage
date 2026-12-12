@@ -27,6 +27,8 @@ A demo camera whose video file is missing is skipped silently; the rest still ru
 (install only one of onnxruntime / onnxruntime-gpu, they share a module name). `app/cuda_setup.py` registers the DLL folder; no CUDA toolkit install is needed.
 The models use the GPU by default and fall back to the CPU by themselves; `HS_DEVICE=cpu` forces the CPU. A 1660 Ti with driver 555 works with these wheels.
 
+**Speed tip**: face matching is the heaviest job and cameras share one engine. `HS_FACE_CAMS` limits it to the cameras that need it (empty = every camera). On the dev PC this took six cameras from ~4 fps to ~29 fps. A game on the same GPU (e.g. World of Warcraft) slows everything: close it before a demo.
+
 **Hardware**: six cameras with all watchers is heavy (about 12 CPU cores busy on the dev PC). Close games, Docker Desktop and extra browser tabs, keep ONE dashboard tab open, and
 use fewer cameras on a weaker PC (leave cameras out of `HS_DEMO_EXTRA`, or restrict watchers with `HS_BAG_CAMS`, `HS_TAMPER_CAMS`, `HS_PANIC_CAMS`, `HS_FALL_CAMS`).
 
@@ -37,6 +39,7 @@ HS_DEMO_VIDEO=data/video/chokepoint_P1E_S1_C1.mp4        # gate-1: faces
 HS_DEMO_VIDEO2=data/video/fall_reel.mp4                   # room-1: falls
 HS_DEMO_VIDEO3=data/video/chokepoint_crowd_P2E_S5_C1.mp4  # door-crowd: density, restricted area, tailgating
 HS_DEMO_EXTRA="bag-1=data/bags/aboda/video1.avi,tamper-1=data/video/tamper_demo.mp4,panic-1=data/panic/Crowd-Activity-All.avi"
+HS_FACE_CAMS=gate-1,door-crowd                            # face matching only where it is needed (big speed-up)
 HS_FALLS=1 HS_FALL_CAMS=room-1 HS_FALL_ZONE=demo HS_DENSITY=1
 HS_BAGS=1 HS_BAG_CAMS=bag-1 HS_BAG_UNATTENDED_S=10 HS_INTRUSION=1 HS_TAILGATE=1
 HS_TAMPER=1 HS_TAMPER_CAMS=tamper-1 HS_PANIC=1 HS_PANIC_CAMS=panic-1
