@@ -1,115 +1,249 @@
-# Hackstage – festival safety console
+<div align="center">
 
-Face recognition on camera feeds that alerts security when an **enrolled** missing person or person of
-interest appears. Watchlist-only: faces that don't match are discarded, never stored. Every alert needs
-a human to confirm or dismiss it, and every action is audit-logged.
+<img src="docs/assets/vali-logo.svg" width="120" alt="V.A.L.I. logo">
 
-## Quick start (Linux, macOS, Git Bash on Windows)
+# V.A.L.I.
+
+### Vision AI for Live Intervention
+
+**A privacy-first safety console for festivals and large events.**<br>
+It finds people who were deliberately reported missing, spots falls, crowding and abandoned bags on live cameras,
+and puts every alert in front of a human who decides what happens next.
+
+[![CI](https://github.com/Bogdan-Mario/Hackstage/actions/workflows/ci.yml/badge.svg)](https://github.com/Bogdan-Mario/Hackstage/actions/workflows/ci.yml)
+![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![OpenVINO](https://img.shields.io/badge/Intel%20NPU%20%2F%20GPU-OpenVINO-0071C5?logo=intel&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker%20%7C%20Podman-ready-2496ED?logo=docker&logoColor=white)
+![Status](https://img.shields.io/badge/status-proof%20of%20concept-orange)
+
+[Quick start](#-quick-start) · [Features](#-features) · [Privacy](#-privacy-by-design) · [Hardware acceleration](#-hardware-acceleration) · [Docs](#-documentation) · [Demo script](DEMO.md)
+
+</div>
+
+> [!WARNING]
+> **Proof of concept, built at a hackathon.** Face recognition on public cameras is regulated (GDPR, EU AI Act).
+> A legal review is required before any real deployment. The demo data (ChokePoint) shows real people and is
+> licensed for **non-commercial use only**.
+
+---
+
+## ✨ Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🔎 Find people
+- **Watchlist-only face matching**: only people deliberately enrolled (a missing child, a person of interest) are looked for.
+  Every other face is compared in memory and discarded, never stored.
+- **Find a person in recorded footage**: upload a few photos, get a timeline of sightings, the last-seen time and a *Watch* button.
+- **Cases**: one card per person, "last seen 2 min ago on gate-1".
+- **ID cards** with height, hair and eye colour, cross-checked against the camera picture.
+- **Friend groups**: friends of a confirmed missing person get a phone alert, and can ping each other with consent.
+
+</td>
+<td width="50%" valign="top">
+
+### 🚨 Safety analytics (no faces, no names)
+- **Falls** and **people lying still**, from body pose.
+- **Crowd density** per zone, with heightened watch when a zone fills up.
+- **Queues** at toilets, bars and food stands, with "steer people to…" tips.
+- **Bags left alone**, **restricted areas**, **tailgating** at doors.
+- **Camera tampering** (covered, blurred or moved lens) and **crowd panic** (sudden running).
+- Snapshots have heads blurred before they are written.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🧑‍✈️ Operator console
+- Live camera wall: maximise a camera, switch with the arrow keys.
+- Side-by-side photo comparison, *Same person* / *Not them*, Undo.
+- Event queue: acknowledge, dispatch, false alarm, resolve.
+- **Night** and **Smoke** picture modes for dark or hazy scenes.
+- Roles (viewer / operator / admin), audit log of every action.
+
+</td>
+<td valign="top">
+
+### 📱 Phones (text only)
+- **Staff alerts**: serious events push to a staff phone, which can act on them.
+- **Report a problem**: guests scan a QR code, pick a category and a zone. No photo, name or number.
+- **Find a friend** inside your own group, answered only if they choose to.
+- A tunnel guard keeps the console closed to the public internet.
+
+</td>
+</tr>
+</table>
+
+<div align="center">
+<img src="data/snapshots/evt-room-1-000002.jpg" width="560" alt="A stored safety-event snapshot: the person's head is blurred">
+<br><sub>A safety-event snapshot as stored: the head is blurred before the file is written.</sub>
+</div>
+
+## 🔒 Privacy by design
+
+| Principle | How |
+|---|---|
+| Look only for people who were reported | Watchlist-only matching; non-matching faces are never stored |
+| A human decides | Every alert needs *Same person* / *Not them*; nothing is dispatched by itself |
+| Keep as little as possible | Snapshots auto-deleted after 24 h; footage searches are never written to disk |
+| Two separate systems | `app/analytics/` may never import a face model; a test fails the build if it does |
+| Nothing identifying leaves the console | Phone pushes and dispatch webhooks carry text only; face matches are never pushed |
+| Accountability | Every view, confirmation and dispatch is in the audit log |
+
+## 🚀 Quick start
+
+**Requirements:** Linux, macOS or Windows (Git Bash) with [uv](https://docs.astral.sh/uv/) or Python 3.11, **or** Docker / Podman.
+The demo data ships with the repository.
+
+```bash
+git clone https://github.com/Bogdan-Mario/Hackstage && cd Hackstage
+
+scripts/start.sh python          # bare metal: creates .venv, installs, starts the full demo
+scripts/start.sh docker          # or in a container (Docker or Podman)
 ```
-scripts/start.sh python          # bare metal: makes the Python 3.11 .venv, installs, runs the full demo (--bg, --minimal, --lan, --port N)
-scripts/start.sh docker          # container (Docker or Podman): builds hackstage:demo if missing, compose up (--build, --reset)
-scripts/start.sh status | logs | stop
+
+Open **http://localhost:8765**, type an operator name top-right, and the first face alert appears after about 20 seconds.
+The first start downloads the face and pose models (~300 MB).
+
+| Command | What it does |
+|---|---|
+| `scripts/start.sh python --bg` | Run in the background (log in `data/run/server.log`) |
+| `scripts/start.sh python --minimal` | Only the face and fall cameras, for a weak laptop |
+| `scripts/start.sh python --lan` | Reachable from other devices on the network |
+| `scripts/start.sh docker --intel` | Container on an Intel iGPU (OpenVINO) |
+| `scripts/start.sh docker --reset` | Fresh container data |
+| `scripts/start.sh status` · `logs` · `stop` | Check, follow, stop whatever the script started |
+
+`scripts/start.sh --help` lists every option. Kubernetes manifests are in [`k8s/`](k8s), and every setup is described in [docs/SETUP.md](docs/SETUP.md).
+
+<details>
+<summary><b>Add a real camera</b></summary>
+
+Use the **Add a camera** form in the dashboard, or the API:
+
+```bash
+curl -X POST localhost:8765/api/cameras -H "content-type: application/json" -d '{"id":"webcam","source":"0"}'
 ```
-`scripts/start.sh --help` lists every option. Any `HS_*` variable you set yourself overrides the script's defaults.
 
-## Run (Windows, Python 3.11 venv in `.venv`)
-```
-# one-time: build demo data
-.venv\Scripts\python.exe scripts\fetch_lfw.py data\lfw            # LFW face dataset (research use)
-.venv\Scripts\python.exe scripts\make_synthetic_feed.py 90 3      # synthetic gate video + 3-photo references
+`source` is a webcam index, a video file in `data/video`, or an `rtsp://` URL.
+</details>
 
-# start the console with the demo watchlist + synthetic camera
-set HS_DEMO=1
-.venv\Scripts\python.exe -m uvicorn app.api:app --port 8765       # open http://localhost:8765
-```
-Use a port other than 8000 (it is taken on this machine). Optional: `set HS_TOKEN=secret` to require a token.
+<details>
+<summary><b>Configuration</b></summary>
 
-## Add a real camera
-The dashboard has an **Add a camera** form, or use the API:
-`curl -X POST localhost:8765/api/cameras -H "content-type: application/json" -d "{\"id\":\"webcam\",\"source\":\"0\"}"`
-(source = webcam index, video file path, or `rtsp://` URL).
+Settings are environment variables (the project's code name was *Hackstage*, hence the `HS_` prefix). Any variable you set wins over the script's defaults.
 
-## Night / smoke picture mode
-Each camera tile has a **Normal · Night · Smoke** switch (API: `PUT /api/cameras/{id}/vision` with `{"mode": "off|night|smoke"}`).
-**Night** brightens dark scenes (adaptive gamma + local contrast) and shows them as green night vision; **Smoke** clears haze
-from smoke machines and pyro (dark-channel dehaze) and keeps colours. Face matching uses the enhanced picture; the safety
-watchers (tamper, falls, bags, crowd) keep the original one so a filter cannot hide a covered lens. Set at start with
-`HS_NIGHT_CAMS=gate-1` / `HS_SMOKE_CAMS=door-crowd`. Code: `app/vision.py`.
+| Variable | Default | Meaning |
+|---|---|---|
+| `HS_DEVICE` | `auto` | `cpu`, `cuda`, `gpu`, `npu`; per model role: `HS_DEVICE_FACE`, `HS_DEVICE_OBJECTS`, `HS_DEVICE_POSE_DET`, `HS_DEVICE_POSE` |
+| `HS_FACE_CAMS` | all | Cameras that run face matching (the heaviest job) |
+| `HS_TOKEN_VIEWER` / `_OPERATOR` / `_ADMIN` | none | Access tokens per role; with none set, everyone is admin (demo only) |
+| `HS_ALERT_T` / `HS_REVIEW_T` | `0.50` / `0.38` | Face match thresholds (strong / weak) |
+| `HS_RETENTION_H` | `24` | Hours before alert snapshots are deleted |
+| `HS_NIGHT_CAMS` / `HS_SMOKE_CAMS` | none | Cameras that start in night or smoke picture mode |
+| `HS_STREAM_FPS` | `15` | Frames per second sent to each browser tile |
+| `HS_DISPATCH_WEBHOOK` | none | Text-only webhook for dispatched events |
 
-## Find a lost person in recorded footage
-Dashboard tab **Find a person**: pick a video from `data/video`, upload 1+ photos, press Search. You get a timeline of
-sightings (merged within 3 s), the last-seen time, a thumbnail per sighting and a Watch button that opens the video at
-that moment. Results are candidates for a human to check; searches are audit-logged and never stored on disk.
-API: `POST /api/search` (multipart `video`, `threshold`, `files[]`) then poll `GET /api/search/{job}`.
+Watcher thresholds live in [`configs/analytics.yaml`](configs/analytics.yaml); zones, restricted areas and doors in `configs/zones.yaml`, `restricted.yaml` and `doors.yaml`.
+</details>
 
-## Evaluate
-- `scripts/eval_threshold.py data/lfw/people 100` – true/false match rates per threshold (LFW).
-- `scripts/run_offline.py data/video/synthetic_gate.mp4 3 [--annotate]` – run + score against ground truth.
-- `.venv\Scripts\python.exe -m pytest tests -q` – tests (142 pass, 1 skipped when the push key is not set).
+## ⚡ Hardware acceleration
 
-## CI (GitHub Actions)
-`.github/workflows/ci.yml`: **lint** (shell, YAML, compose) and **test** (pytest, Python 3.11) on every push; **image** (builds the
-Docker image and starts it with `scripts/start.sh docker`) and **smoke-python** (`scripts/start.sh python --bg`) on pull requests,
-on `main` and by hand. Tests that need the locally built `data/demo` folder skip in CI. The image is never pushed to a registry (CC BY-NC data).
+`app/accel.py` picks the fastest device **per model**: NVIDIA CUDA, the **Intel NPU and iGPU** through OpenVINO, or the CPU.
+On an Intel Core Ultra laptop the face models run on the NPU and the detectors on the iGPU. `GET /api/health` shows the choice,
+and `python scripts/bench_devices.py` times every model on every device.
 
-## Dashboard tabs
-**Live monitor** (cameras + alerts to check, with side-by-side photo comparison and Undo) · **Cases** (last seen per person) ·
-**Find a person** (footage search) · **Watchlist** (ID cards with height, hair, eyes) · **Friend groups** (phone alerts to friends of a confirmed missing person) · **Safety events** (falls, from body pose only) · **Activity log** (audit trail). The "How it works" button re-opens the guide.
+Full demo (4 cameras), Core Ultra 7 155U laptop, nobody watching:
 
-## Layout
-`app/engine.py` detect+embed (InsightFace) · `matcher.py` watchlist · `pipeline.py` track+debounce+alert ·
-`service.py` camera threads · `api.py` FastAPI/WebSocket · `db.py` SQLite · `static/index.html` dashboard.
-
-## Acceleration (NVIDIA, Intel GPU / NPU, CPU)
-`app/accel.py` picks a device per model role (face, objects, pose detector, pose keypoints): CUDA if present, else the Intel
-NPU / iGPU through OpenVINO, else the CPU. `GET /api/health` shows what each role uses. Override with `HS_DEVICE=cpu|cuda|gpu|npu`
-or per role (`HS_DEVICE_FACE=gpu`); `python scripts/bench_devices.py` times every model on every device.
-- **Intel** (Core Ultra NPU, Iris Xe / Arc iGPU): `scripts/start.sh python` installs `requirements-intel.txt` (OpenVINO build of
-  onnxruntime) by itself when it finds one. The iGPU also needs the OS compute runtime (`pacman -S intel-compute-runtime`,
-  `apt install intel-opencl-icd`). Compiled models are cached in `~/.cache/hackstage/openvino` (first start compiles).
-- **NVIDIA**: driver supports CUDA 12.5, so use `onnxruntime-gpu==1.22.0` with the `nvidia-*-cu12` wheels (see `app/cuda_setup.py`).
-
-Measured on a Core Ultra 7 155U laptop, full demo (4 cameras, faces on 2), nobody watching:
-
-| | before | CPU only now | NPU + iGPU now |
+| | CPU only, before | CPU only, now | **NPU + iGPU** |
 |---|---|---|---|
 | CPU load (of 1400%) | 1334% | 813% | **120%** |
-| camera fps (gate / door-crowd) | 23 / 18 | 30 / 30 | **30 / 30** |
-| face check per frame (gate / door-crowd) | 2.2 s / 6.8 s | 0.4 s / 1.8 s | **24 ms / 46 ms** |
+| Camera fps (gate / crowd) | 23 / 18, video froze | 30 / 30 | **30 / 30** |
+| Face check per frame (gate / crowd) | 2.2 s / 6.8 s | 0.4 s / 1.8 s | **24 ms / 46 ms** |
+| Memory | ~1.0 GB | 950 MB | **~775 MB** |
 
-Memory: ~775 MB resident with the NPU + iGPU (was ~1 GB): the face models are stored as fixed-shape copies in
-`~/.cache/hackstage/face-models` (the dynamic batch made the NPU keep a second, lazily compiled copy of the embedder; only
-the 2 of 5 models used are loaded), and `MALLOC_ARENA_MAX=2` stops glibc from keeping a memory pool per thread.
+On the NPU, face embeddings match the CPU to cosine 0.9998 (alert threshold 0.50).
+Intel setup is automatic with `scripts/start.sh python`; the iGPU also needs the OS compute runtime
+(`intel-compute-runtime` on Arch, `intel-opencl-icd` on Ubuntu). NVIDIA: `onnxruntime-gpu` (see [docs/SETUP.md](docs/SETUP.md)).
 
-Why it got smoother: face matching runs on its own thread per camera (the video never waits for it), browser JPEGs are only
-encoded while a tile is open (15 fps, `HS_STREAM_FPS`), and model / OpenCV thread pools are capped (`HS_ORT_THREADS`, `HS_CV_THREADS`)
-instead of each grabbing every core. On the NPU, face embeddings match the CPU to cosine 0.9998 (alert threshold 0.50).
+## 🏗️ How it works
 
-## Known limits
-Demo uses synthetic composited faces; accuracy on real crowd footage will be lower. Real festival crowd
-video rarely has usable faces: deploy at entrances/gates. Possible demographic bias. Legal (GDPR/AI Act)
-review is required before any real deployment.
+```mermaid
+flowchart LR
+    CAM[Cameras<br>webcam · file · RTSP] --> CW[Camera thread<br>per camera]
+    CW -->|newest frame| FACE[Face thread<br>detect + embed]
+    FACE --> WL{Watchlist<br>match?}
+    WL -->|no| DROP[Discarded]
+    WL -->|yes, several sightings| ALERT[Alert]
+    CW -->|raw frame| AN[Safety watchers<br>pose · objects · scene]
+    AN --> EV[Event queue]
+    ALERT --> OP((Operator<br>decides))
+    EV --> OP
+    OP --> LOG[(Audit log)]
+    OP --> PH[Staff phones<br>text only]
+    CW -->|only while watched| UI[Browser tiles]
+```
 
-## Two parts, kept separate
-1. **Face recognition** (above): missing persons and persons of interest, ID cards, friend groups with phone alerts.
-2. **Safety analytics** (`app/analytics/`, from the festival design PDF): falls and people lying still from body pose,
-   crowd density per zone, an operator queue (acknowledge / dispatch / false alarm / resolve), roles and camera health.
-   **No faces, no names**: `tests/analytics/test_no_faces.py` fails if a face library is imported there.
-   Start it with `HS_FALLS=1 HS_FALL_CAMS=room-1 HS_FALL_ZONE=demo` (add `HS_DENSITY=1` for crowd counts per zone from `configs/zones.yaml`) (see `docs/SETUP.md`). Thresholds: `configs/analytics.yaml`.
+The video never waits for analysis: face matching and the watchers run on their own threads and always take the newest frame.
 
-## Another PC
-`docs/SETUP.md`: Docker, Kubernetes or plain Python. Data is downloaded by `scripts/fetch_demo_data.py` (never committed).
-Decisions and licences: `docs/DECISIONS.md`, `docs/LICENCES.md`.
+| Path | What lives there |
+|---|---|
+| `app/engine.py` · `matcher.py` · `pipeline.py` | Face detection + embedding (InsightFace), watchlist, tracking and alerts |
+| `app/analytics/` | Falls, density, queues, bags, intrusion, tailgating, tamper, panic, phone alerts (no face code allowed) |
+| `app/service.py` · `app/accel.py` · `app/vision.py` | Camera threads, device selection, night / smoke picture modes |
+| `app/api.py` · `app/db.py` | FastAPI + WebSocket API, SQLite |
+| `static/` | Operator dashboard, phone pages, report page |
+| `scripts/` | Start script, benchmarks, evaluation, data tools |
+| `tests/` | 160 tests: face, analytics, API, devices |
 
-## Honest status (proof of concept)
-Face matching: 10/10 targets, 0 false alerts on the ChokePoint walking clip. Fall detection: 11 of 16 GMDCSA-24 falls
-caught (demo timers), no false alarms on the 2 sleeping clips. Crowd density runs live on the crowded ChokePoint clip (counts people in a zone; the floor size in the demo zone is assumed, not measured; no accuracy figures yet).
+## 📊 Honest status
 
-## Phones (all optional, all text only)
-- **Staff alerts and act-from-phone** (`/s/<token>`): one private link per staff phone. Serious events (falls, person down, panic, bag left, plus fire, medical and lost-child reports) push to the phone with a cooldown and a cap; the page lets staff acknowledge, dispatch, resolve or mark a false alarm. Face matches are never pushed.
-- **Report a problem** (`/report`, share it as a QR code with `scripts/report_qr.py`): any guest picks a category and a zone, no photo, name or number; rate limited, repeats merge into one event with a count.
-- **Find a friend** (`/m/<token>`, the friend page): ping someone in your own group; their phone buzzes and they choose whether to answer, and only share an area name. Same group only, a cooldown, a cap, a mute switch, deleted after 30 minutes.
-- **Public address**: `cloudflared tunnel --url http://localhost:8765`. A guard in `app/api.py` lets a tunnelled request reach only the phone pages; the console stays closed. Setup in `docs/SETUP.md` ("Phones and the public address").
+| | Result |
+|---|---|
+| Face matching, ChokePoint walking clip | 10 of 10 targets found, 0 false alerts |
+| Face matching, LFW (100 people, 64k impostor pairs) | 94% of genuine matches at threshold 0.50, 0 false matches |
+| Fall detection, GMDCSA-24 | 11 of 16 falls caught, no false alarms on the 2 sleeping clips |
+| Crowd density | Runs live; the demo zone's floor area is assumed, not measured |
 
-## Crowd rules
-Dense zones get closer watching (analysis runs more often, a badge on the camera tile), long queues at toilets, bar and food raise a team alert, and the **Queues** tab (`/venues`) shows which places are quiet or full with a "steer people to" tip. Settings: `crowd` in `configs/analytics.yaml`.
+**Known limits:** real festival crowds rarely show usable faces, so face cameras belong at entrances and gates. There may be
+demographic bias. Bag detection misses small or overhead bags. Panic thresholds were tuned on the test clips themselves.
+Head blurring in snapshots can miss a person (a crowd snapshot showed one unblurred face), and stored video clips are not blurred yet.
+
+## 🧪 Development
+
+```bash
+.venv/bin/python -m pytest tests -q         # 159 pass; 1 skips unless a real VAPID push key is set
+python scripts/bench_devices.py              # per-model speed on each device
+HS_WATCHLIST=data/chokepoint/watchlist .venv/bin/python scripts/run_offline.py data/video/chokepoint_P1E_S1_C1.mp4   # score face matching against ground truth
+```
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs lint (shellcheck, ruff, YAML, compose) and the tests on every push.
+On pull requests it also builds the CPU and Intel images, starts the CPU one, and smoke-tests the bare-metal start.
+
+## 📚 Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/SETUP.md](docs/SETUP.md) | Docker, Kubernetes, plain Python, GPUs, phones and the public address |
+| [DEMO.md](DEMO.md) | The 4-minute demo script |
+| [docs/PITCH.md](docs/PITCH.md) | The pitch |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Design decisions and why |
+| [docs/LICENCES.md](docs/LICENCES.md) | Every model and dataset, with its licence |
+
+## 🙏 Credits
+
+Built on [InsightFace](https://github.com/deepinsight/insightface) (face models, non-commercial research licence),
+[RTMPose / rtmlib](https://github.com/Tau-J/rtmlib) and [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Apache-2.0),
+[ONNX Runtime](https://onnxruntime.ai), [OpenVINO](https://github.com/openvinotoolkit/openvino), [OpenCV](https://opencv.org) and [FastAPI](https://fastapi.tiangolo.com).
+Demo footage: the [ChokePoint dataset](https://zenodo.org/records/815657) (CC BY-NC 4.0) and
+[GMDCSA-24](https://github.com/ekramalam/GMDCSA24-A-Dataset-for-Human-Fall-Detection-in-Videos) (MIT). Full list in [docs/LICENCES.md](docs/LICENCES.md).
+
+## 📄 License
+
+No licence has been chosen for the code yet, so all rights are reserved by the authors for now. The bundled demo data and
+face models have their own non-commercial terms (see [docs/LICENCES.md](docs/LICENCES.md)), and **images containing them must
+not be pushed to public registries**.
