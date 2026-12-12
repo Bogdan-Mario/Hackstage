@@ -13,7 +13,7 @@ data/
 *.onnx
 *.pt
 *.mp4
-
+data/snapshots
 # secrets
 .env
 .env.*

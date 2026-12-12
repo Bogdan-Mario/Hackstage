@@ -15,6 +15,7 @@ from app.engine import FaceEngine
 from app.matcher import Watchlist
 from app.pipeline import Alert, CameraPipeline, Detection
 from app.search import SearchManager
+from app.vision import MODES as VISION_MODES, enhance, tint_for_display
 
 
 STREAM_MAX_W = 800
@@ -49,6 +50,16 @@ class CameraWorker(threading.Thread):
         # falls, bags, tampering or panic have no use for it, and face analysis is the heaviest thing the app does.
         face_cams = [c for c in os.environ.get("HS_FACE_CAMS", "").split(",") if c]
         self.faces_on = not face_cams or cam_id in face_cams
+        # picture enhancement for dark or smoky scenes (app/vision.py); HS_NIGHT_CAMS / HS_SMOKE_CAMS set it at start
+        self.vision = "off"
+        for mode, var in (("night", "HS_NIGHT_CAMS"), ("smoke", "HS_SMOKE_CAMS")):
+            if cam_id in os.environ.get(var, "").split(","):
+                self.vision = mode
+
+    def set_vision(self, mode: str) -> None:
+        if mode not in VISION_MODES:
+            raise ValueError(f"vision mode must be one of {', '.join(VISION_MODES)}")
+        self.vision = mode
 
     def raw_frame(self):
         return self._raw
@@ -88,7 +99,10 @@ class CameraWorker(threading.Thread):
                     break
                 continue
             self.last_frame_ts = time.time()
+            # safety watchers get the original picture (a filter must not hide a covered lens from the tamper check)
             self._raw = (frame.copy() if self.cam_id in self.hub.fall_workers or self.cam_id in self.hub.density_workers or self.cam_id in self.hub.bag_workers else None, self._raw[1] + 1)
+            mode = self.vision
+            frame = enhance(frame, mode)
             if self.faces_on and i % self.stride == 0 and self.hub.engine_lock.acquire(blocking=False):
                 # Never wait for the shared face engine: if another camera is using it, skip this frame so the video
                 # keeps moving (the face check simply runs a little less often on a busy machine).
@@ -100,6 +114,7 @@ class CameraWorker(threading.Thread):
                 self.hub.faces_checked += len(faces)
                 dets = self.pipeline.process(frame, faces, i / src_fps)
                 self.latency_ms = (time.time() - t_a) * 1000
+            frame = tint_for_display(frame, mode)
             draw(frame, dets)
             fh, fw = frame.shape[:2]
             if fw > STREAM_MAX_W:  # keep the browser stream light; detection ran on the full frame

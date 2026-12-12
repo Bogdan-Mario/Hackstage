@@ -490,8 +490,24 @@ def valid_source(src: str) -> bool:
 
 @app.get("/api/cameras")
 def cameras(hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
-    return [{"id": c.cam_id, "source": c.source, "status": c.status, "fps": round(c.fps, 1)}
+    return [{"id": c.cam_id, "source": c.source, "status": c.status, "fps": round(c.fps, 1), "vision": c.vision}
             for c in hub.cameras.values()]
+
+
+class VisionIn(BaseModel):
+    mode: str = Field(pattern=r"^(off|night|smoke)$")
+
+
+@app.put("/api/cameras/{cid}/vision")
+def set_camera_vision(cid: str, body: VisionIn, hub: Hub = Depends(get_hub), actor: str = Depends(auth)):
+    """Night / smoke enhancement for one camera's live view and face matching (see app/vision.py)."""
+    cam = hub.cameras.get(cid)
+    if not cam:
+        raise HTTPException(404, "no such camera")
+    if cam.vision != body.mode:
+        cam.set_vision(body.mode)
+        hub.db.audit(actor, "camera_vision", f"{cid} {body.mode}")
+    return {"id": cid, "vision": cam.vision}
 
 
 @app.post("/api/cameras", status_code=201)

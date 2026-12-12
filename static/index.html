@@ -393,8 +393,19 @@
     background: var(--s2);
     border-bottom: 1px solid var(--line);
   }
+  .cam .bar { flex-wrap: wrap; row-gap: 6px; }
   .cam .bar b { flex: 1; font-family: var(--mono); font-size: 13px; letter-spacing: 0.4px; color: #f5f5f7; }
+  .cam .bar .tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
   .cam img { width: 100%; display: block; background: #000; min-height: 200px; }
+  .vis { display: inline-flex; flex-shrink: 0; border: 1px solid var(--line-hi); border-radius: var(--r-sm); overflow: hidden; }
+  .vis button {
+    background: transparent; border: 0; color: var(--text); opacity: 0.7; cursor: pointer;
+    font-family: inherit; font-weight: 600; font-size: 12px; line-height: 1; padding: 5px 9px; white-space: nowrap;
+  }
+  .vis button + button { border-left: 1px solid var(--line-hi); }
+  .vis button:hover { opacity: 1; background: var(--s3); }
+  .vis button[aria-pressed=true] { opacity: 1; background: var(--em); color: #fff; }
+  .vis button[data-mode=night][aria-pressed=true] { background: #1f5e1f; color: #b8ffb0; }
   .legend {
     display: flex;
     gap: 16px;
@@ -1044,6 +1055,7 @@ async function loadStats() {
 /* ---------- cameras ---------- */
 const tiles = new Map();
 const camsBox = $('#cams');
+function setVis(box, mode) { for (const b of box.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); }
 async function loadCameras() {
   let cams;
   try { cams = await api('/api/cameras'); } catch (e) { camsBox.replaceChildren(el('div', { class: 'empty err' }, 'Cannot reach the server: ' + e.message)); tiles.clear(); return; }
@@ -1056,15 +1068,28 @@ async function loadCameras() {
       const dot = el('span', { class: 'dot' }), meta = el('span', { class: 'mute mono' });
       const rm = el('button', { class: 'btn small danger', type: 'button' }, 'Remove');
       twoStep(rm, 'Remove', async () => { try { await api('/api/cameras/' + enc(c.id), { method: 'DELETE' }); toast(`Camera ${c.id} removed`, 'ok'); loadCameras(); loadStats(); } catch (e) { toast(e.message, 'bad'); } });
+      const vis = el('div', { class: 'vis', role: 'group', 'aria-label': `Picture mode for ${c.id}` },
+        ...[['off', 'Normal', 'The camera picture as it comes in'],
+            ['night', 'Night', 'Brightens a dark scene and shows it as green night vision; face matching uses the brightened picture'],
+            ['smoke', 'Smoke', 'Clears haze and smoke from the show; keeps colours']]
+          .map(([m, label, tip]) => el('button', { type: 'button', 'data-mode': m, title: tip, 'aria-pressed': 'false' }, label)));
+      vis.onclick = async (ev) => {
+        const b = ev.target.closest('button'); if (!b) return;
+        try {
+          const r = await api(`/api/cameras/${enc(c.id)}/vision`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: b.dataset.mode }) });
+          setVis(vis, r.vision);
+        } catch (e) { toast(e.message, 'bad'); }
+      };
       const root = el('div', { class: 'cam' },
-        el('div', { class: 'bar' }, dot, el('b', {}, c.id), meta, rm),
+        el('div', { class: 'bar' }, dot, el('b', {}, c.id), meta, el('span', { class: 'tools' }, vis, rm)),
         el('img', { 'data-src': `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` }),
         el('div', { class: 'legend' },
           el('span', {}, el('i', { class: 'sw', style: 'background:#3a9a72' }), 'Face seen, not on watchlist (not saved)'),
           el('span', {}, el('i', { class: 'sw', style: 'background:#c28d2c' }), 'Missing person match'),
           el('span', {}, el('i', { class: 'sw', style: 'background:#c43b4b' }), 'Person of interest match')));
-      camsBox.append(root); t = { root, dot, meta }; tiles.set(c.id, t);
+      camsBox.append(root); t = { root, dot, meta, vis }; tiles.set(c.id, t);
     }
+    setVis(t.vis, c.vision || 'off');
     t.dot.className = 'dot ' + (c.status === 'running' ? 'ok' : 'bad');
     t.meta.textContent = c.status === 'running' ? `${c.fps || '…'} fps` : c.status;
   }
@@ -1397,7 +1422,7 @@ $('#groupform').onsubmit = async (ev) => {
 
 /* ---------- activity log ---------- */
 const ACTIONS = { reopen: 'Undid a decision', enrol: 'Added to watchlist', remove_person: 'Removed from watchlist', confirm: 'Confirmed a match', dismiss: 'Dismissed an alert',
-  alert: 'System raised an alert', view_snapshot: 'Viewed an alert photo', add_camera: 'Added a camera', remove_camera: 'Removed a camera',
+  alert: 'System raised an alert', view_snapshot: 'Viewed an alert photo', add_camera: 'Added a camera', remove_camera: 'Removed a camera', camera_vision: 'Changed a camera picture mode',
   footage_search: 'Searched recorded footage', retention_purge: 'Auto-deleted old alerts',
   create_group: 'Created a friend group', delete_group: 'Deleted a friend group', notify_friends: 'Told a missing person’s friends' };
 async function loadAudit() {
