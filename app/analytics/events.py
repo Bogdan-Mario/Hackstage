@@ -31,6 +31,8 @@ META = {
     "restricted_area_entry": ("Person in a restricted area", "Someone is inside an area marked as off limits. The system cannot tell whether they are allowed.", "Send security"),
     "camera_tamper": ("Camera covered, blurred or moved", "A camera has stopped showing what it normally shows.", "Send security to the camera"),
     "tailgating_suspected": ("Possible tailgating at a door", "More people came through a controlled door than passes were accepted.", "Send security to the door"),
+    "crowd_density_high": ("Zone is very crowded", "A zone has stayed above the safe crowd density.", "Send stewards"),
+    "queue_overload": ("Long queue building", "A line at a toilet, bar or food stand has stayed over its limit.", "Send staff"),
     "crowd_panic": ("Crowd suddenly running", "Many people started moving much faster than normal here.", "Send security"),
 }
 
@@ -130,6 +132,8 @@ def dispatch_payload(row: dict, operator: str) -> dict:
     ask = {"unattended_bag": "Please send security to check it. Do not touch it.",
            "restricted_area_entry": "Please send security to check.", "camera_tamper": "Please send security to check the camera.",
            "crowd_panic": "Please send security to check.",
+           "crowd_density_high": "Please send stewards to ease the crowd.",
+           "queue_overload": "Please send staff to the queue.",
            "tailgating_suspected": "Please send security to the door."}.get(row["type"], "Please send a medic.")
     return {"event_id": row["id"], "type": row["type"], "camera_id": row["camera_id"], "zone": row["zone"],
             "ts_alert": _iso(row["ts_alert"]), "confidence": row["confidence"], "dispatched_by": operator,

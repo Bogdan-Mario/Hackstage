@@ -367,6 +367,27 @@ def density(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
     return [v for v in hub.density.values() if now - v.get("wall_ts", 0) < 60]
 
 
+@app.get("/api/attention")
+def attention(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    """Cameras on heightened watch because a crowded zone there is amber or red (their security watchers look more often)."""
+    now = time.time()
+    return [v for v in hub.attention.values() if now - v.get("wall_ts", 0) < 30]
+
+
+@app.get("/api/venues")
+def venues(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
+    """Staff view: for toilets, bars and food, which place is quiet and which is full. A suggestion for stewards, not for guests."""
+    from app.analytics.crowd import venue_summary
+    now = time.time()
+    fresh = [v for v in hub.density.values() if now - v.get("wall_ts", 0) < 60]
+    return venue_summary(fresh, ANALYTICS["crowd"])
+
+
+@app.get("/venues")
+def venues_page():
+    return FileResponse(ROOT / "static/venues.html", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/api/camera-health")
 def camera_health(hub: Hub = Depends(get_hub), actor: str = Depends(need("view"))):
     now, limit = time.time(), ANALYTICS["alerts"]["camera_offline_s"]

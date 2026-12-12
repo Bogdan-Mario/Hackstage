@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hackstage – Queues and quietest places (staff)</title>
+<style>
+  body{margin:0;font:16px system-ui,sans-serif;background:#f4efe6;color:#12283a}
+  header{background:#12283a;color:#fff;padding:14px 20px}header h1{margin:0;font-size:20px}header p{margin:4px 0 0;opacity:.8;font-size:14px}
+  main{padding:20px;max-width:900px;margin:auto}
+  h2{margin:24px 0 8px;font-size:18px;text-transform:capitalize}
+  .tip{background:#fff3cd;border-left:5px solid #e0a800;padding:10px 14px;margin:8px 0;font-weight:600}
+  .watch{background:#fde2e2;border-left:5px solid #c0392b;padding:10px 14px;margin:8px 0}
+  .row{display:flex;align-items:center;gap:12px;background:#fff;padding:10px 14px;margin:6px 0;border-radius:6px}
+  .row b{flex:1}.pill{padding:3px 12px;border-radius:99px;font-weight:700;font-size:14px;color:#fff}
+  .quiet{background:#2e8b57}.busy{background:#e0a800}.full{background:#c0392b}
+  .bar{flex:2;height:10px;background:#e6e1d6;border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:#12283a}
+  small{color:#5b6b78}
+</style></head><body>
+<header><h1>Queues and quietest places</h1><p>Staff only. Counts of people, no faces. Suggestions are for stewards and signage, nothing is sent to guests.</p></header>
+<main><div id="watch"></div><div id="venues"><small>Loading…</small></div>
+<p><small>Zones named “demo” reuse the demo footage and are only examples.</small></p></main>
+<script>
+const $ = (s) => document.querySelector(s);
+const tx = (t) => document.createTextNode(t);
+function el(tag, cls, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; kids.forEach((k) => e.append(typeof k === 'string' ? tx(k) : k)); return e; }
+async function tick() {
+  try {
+    const [v, a] = await Promise.all([fetch('/api/venues').then((r) => r.json()), fetch('/api/attention').then((r) => r.json())]);
+    $('#watch').replaceChildren(...a.map((x) => el('div', 'watch', `Heightened watch on ${x.camera}: ${x.zones.join(', ')} (${x.level}). Its security checks run more often.`)));
+    $('#venues').replaceChildren(...(v.length ? v.flatMap((g) => [
+      el('h2', '', g.type), ...(g.suggestion ? [el('div', 'tip', g.suggestion)] : []),
+      ...g.places.map((p) => { const bar = el('div', 'bar'), i = el('i'); i.style.width = Math.min(100, 100 * p.count / p.capacity) + '%'; bar.append(i);
+        return el('div', 'row', el('b', '', p.zone), bar, el('span', '', `${p.count} / ${p.capacity}`), el('span', 'pill ' + p.level, p.level)); }),
+    ]) : [el('small', '', 'No service zones reporting yet.')]));
+  } catch (e) { $('#venues').replaceChildren(el('small', '', 'Cannot reach the server.')); }
+}
+tick(); setInterval(tick, 3000);
+</script></body></html>

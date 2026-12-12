@@ -14,6 +14,8 @@ zone_types:
   lawn:        {analysed: true,  lying_normal: true,  down_still_s: 20}
   chill:       {analysed: true,  lying_normal: true,  down_still_s: 20}
   demo:        {analysed: true,  lying_normal: false, down_still_s: 1, confirm_s: 0.75}   # short clips only, never for a real site
+  toilets:     {analysed: true,  lying_normal: false, down_still_s: 8}
+  food:        {analysed: true,  lying_normal: false, down_still_s: 8}
   stage_front: {analysed: false, lying_normal: false, down_still_s: 0}    # density and surge monitoring only
 
 fall:
@@ -45,6 +47,19 @@ density:
   red_per_m2: 4.5
   hysteresis_per_m2: 0.3        # a status drops back only after density falls this far below its threshold
   trend_window_s: 60
+
+# Rules on top of the density readings (app/analytics/crowd.py). Counts only. Demo values are short; a real site uses minutes.
+crowd:
+  watch_hold_s: 20              # a camera stays on heightened watch this long after its last amber/red zone reading
+  watch_boost: 2.0              # heightened watch analyses this many times more often (security watchers on that camera)
+  dense_confirm_s: 6            # a zone must stay red this long before the team is told (real: 30-60)
+  recover_s: 10                 # ... and stay out of red / below the queue limit this long before the alert closes
+  queue_alert_s: 10             # a queue at its limit for this long raises "queue overload" (demo; real: 300)
+  queue_types:                  # where queues matter: people = queue size that needs action (venue managers set it)
+    toilets: {people: 4, hint: "Open more toilets or send a steward to manage the line."}
+    bar:     {people: 5, hint: "Open another serving point or add staff."}
+    food:    {people: 4, hint: "Add a server or open another stand."}
+    queue:   {people: 6, hint: "Check the entrance line and add staff."}
 
 # Unattended bags: a bag that has not moved and has nobody near it for unattended_s raises a question for a human.
 bags:

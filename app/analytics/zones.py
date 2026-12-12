@@ -45,5 +45,6 @@ def build_counters(camera_id: str, frame_w: int, frame_h: int, density_cfg: dict
         calib = Calibration(px(cal["image_pts"]), [tuple(g) for g in cal["ground_m"]]) if cal else None
         zc = ZoneCounter(z["name"], px(z["polygon"]), density_cfg, calib)
         zc.assumed = bool(cal and cal.get("assumed"))
+        zc.ztype = z.get("type", "walkway")
         out.append(zc)
     return out

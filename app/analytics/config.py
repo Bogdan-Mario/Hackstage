@@ -14,6 +14,7 @@ _REQUIRED = {
              "lost_track_s", "bystander_radius", "bystander_min", "dedupe_s"),
     "density": ("update_s", "smooth_s", "confirm_readings", "amber_per_m2", "red_per_m2", "hysteresis_per_m2",
                 "trend_window_s"),
+    "crowd": ("watch_hold_s", "watch_boost", "dense_confirm_s", "recover_s", "queue_alert_s", "queue_types"),
     "bags": ("unattended_s", "min_score", "still_ratio", "attended_radius_heights", "attend_grace_s", "near_gap_s", "return_s", "lost_s",
              "analysis_fps"),
     "intrusion": ("dwell_s", "leave_s", "min_score", "lost_s", "analysis_fps"),

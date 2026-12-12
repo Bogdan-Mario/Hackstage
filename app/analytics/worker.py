@@ -16,6 +16,7 @@ import numpy as np
 
 from app.analytics import events as ev_mod
 from app.analytics.config import load_config, zone_rule
+from app.analytics.crowd import CrowdMonitor
 from app.analytics.bags import BagWatch
 from app.analytics.fall import FallDetector
 from app.analytics.objects import BAG_CLASSES, PERSON, ObjectBackend
@@ -97,6 +98,7 @@ class DensityWorker(threading.Thread):
         self.cfg = load_config()
         self.tracker = IouTracker()
         self.counters = None
+        self.monitor = CrowdMonitor(camera.cam_id, self.cfg["crowd"])
         self.stop_event = threading.Event()
 
     def run(self) -> None:
@@ -110,13 +112,32 @@ class DensityWorker(threading.Thread):
                 h, w = frame.shape[:2]
                 self.counters = build_counters(self.camera.cam_id, w, h, self.cfg["density"])
             t = time.time() - t0
-            feet = [foot_point(o) for o in self.backend.detect(frame, t, self.tracker)]
+            obs = self.backend.detect(frame, t, self.tracker)
+            feet = [foot_point(o) for o in obs]
             for zc in self.counters:
                 r = zc.update(t, feet)
                 if r:
                     self.hub.density[(self.camera.cam_id, zc.name)] = {
                         **r, "camera": self.camera.cam_id, "assumed": zc.assumed, "people_seen": len(feet),
-                        "wall_ts": time.time()}
+                        "zone_type": zc.ztype, "wall_ts": time.time()}
+                    for ev in self.monitor.update(t, zc.name, zc.ztype, r):
+                        self._store(ev, frame, obs, zc)
+            att = self.monitor.attention(t)       # heightened watch: the security watchers on this camera look more often
+            if att:
+                self.hub.attention[self.camera.cam_id] = {**att, "wall_ts": time.time()}
+            else:
+                self.hub.attention.pop(self.camera.cam_id, None)
+
+    def _store(self, ev: dict, frame, obs, zc) -> None:
+        if ev["type"] != "cleared":
+            d = Path(self.hub.config.snapshot_dir)
+            d.mkdir(parents=True, exist_ok=True)
+            path = d / f"{ev['event_id']}.jpg"
+            img = blur_people(frame, obs)
+            cv2.polylines(img, [np.int32(zc.polygon).reshape(-1, 1, 2)], True, (0, 0, 255), 2)
+            cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            ev["snapshot"] = str(path)
+        ev_mod.ingest(self.hub.db, self.cfg, ev)
 
 
 def blur_people(frame, people) -> np.ndarray:
@@ -150,7 +171,8 @@ class SceneWorker(threading.Thread):
 
     def run(self) -> None:
         last_seq = -1
-        while not self.stop_event.wait(self.period):
+        boost = self.cfg["crowd"]["watch_boost"]
+        while not self.stop_event.wait(self.period / (boost if self.hub.attention.get(self.camera.cam_id) else 1.0)):
             frame, seq = self.camera.raw_frame()
             if frame is None or seq == last_seq:
                 continue

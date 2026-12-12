@@ -133,6 +133,7 @@ class Hub:
         self.bag_workers: dict = {}     # opt-in unattended-bag watchers (HS_BAGS=1)
         self._objects = None
         self.density: dict = {}   # (camera, zone) -> latest reading
+        self.attention: dict = {}  # camera -> heightened-watch state while a zone there is amber/red
         self._pose = None
         self.faces_checked = 0  # counter only: faces are compared in memory and then discarded
         self.started = time.time()
@@ -245,6 +246,7 @@ class Hub:
         if dw:
             dw.stop_event.set()
             self.density = {k: v for k, v in self.density.items() if k[0] != cam_id}
+            self.attention.pop(cam_id, None)
         if w:
             w.stop_event.set()
         return w is not None
