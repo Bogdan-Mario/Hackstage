@@ -30,16 +30,20 @@ problems first.
 6. Close on the Activity log: every action has a name and a time.
 
 ## Numbers we can stand behind (say them with the limits)
+- Faces, ChokePoint walking clip (real people, real camera): 10 of 10 targets found, 0 false alerts.
 - Faces, LFW test: 94% of genuine matches found with 0 false matches (100 people, 64k impostor comparisons).
-- Faces, synthetic gate video: 5 of 6 targets found, 0 false alerts among 45 bystanders.
-- Six cameras at once now run at roughly 24 to 29 fps each on the dev PC after the speed fix (it was about 4).
-- 142 automated tests, including one that fails the build if the no-faces part ever imports a face library.
+- Falls, GMDCSA-24: 11 of 16 falls caught, no false alarm on the 2 sleeping clips.
+- **Runs on a laptop**: on an Intel Core Ultra the models use the NPU and the built-in GPU. CPU load for the full demo fell from
+  1334% to 120% (of 1400%), every camera at 30 fps, a face check takes 24 ms instead of 2.2 s, and it uses ~775 MB of memory.
+- One alert card per person per camera until someone decides: the operator sees a short list, not a flood.
+- 161 automated tests run on every change (GitHub Actions), including one that fails the build if the no-faces part ever
+  imports a face library. The CPU and Intel images are built, started and checked on every merge.
 
 ## Honest limits (say them first, it earns trust)
-Demo faces are composited and crowd footage rarely has usable faces, so cameras belong at gates. Bag detection misses
+Crowd footage rarely has usable faces, so face cameras belong at gates and entrances. Bag detection misses
 small or overhead bags. Panic thresholds were tuned on one public dataset. Crowd limits and floor sizes are assumptions
-until a venue gives real ones. Possible demographic bias and GDPR / EU AI Act review are needed before real use. The
-container and Kubernetes files exist but were never run. Phone alerts were tested on one iPhone.
+until a venue gives real ones. Possible demographic bias and GDPR / EU AI Act review are needed before real use. Kubernetes
+files exist but were never run on a cluster (the Docker images are built and tested in CI). Phone alerts were tested on one iPhone.
 
 ## Why this is "Beach Please!" (10 s)
 Safe fun on a crowded beach festival: find the lost child, help the person who fell, keep the queue at the bar moving.
@@ -50,7 +54,9 @@ Safe fun on a crowded beach festival: find the lost child, help the person who f
 - **Can guests spam reports?** Rate limited per phone and overall, fixed categories, no photos or contact data, repeats merge.
 - **Can friends stalk each other?** Only the same group, only if the friend chooses to answer, only an area name, a mute switch, deleted after 30 minutes.
 - **What is exposed to the internet?** Only the phone pages, through a temporary tunnel; the console answers 404 from outside.
-- **Does it scale?** One PC today. The design is per-camera workers; a cloud copy was deliberately not done (footage would leave the venue).
+- **Does it scale?** One laptop runs six cameras today, with the NPU and GPU doing the heavy work. The design is per-camera workers;
+  the next step is several small edge boxes (the Intel image) feeding one console. A cloud copy was deliberately not done (footage would leave the venue).
+- **Why "V.A.L.I."?** Vision AI for Live Intervention: the system sees, a person intervenes.
 - **Data licences?** ChokePoint is non-commercial (CC BY-NC), listed with the others in `docs/LICENCES.md`.
 
 ## To do before the pitch

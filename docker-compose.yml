@@ -1,9 +1,9 @@
 # One-command demo with Docker or Podman. Easiest: scripts/start.sh docker   (add --intel for an Intel iGPU)
 #
-# The images are published by CI to GitHub's registry as PRIVATE packages (the demo data is CC BY-NC with real faces):
+# The images are published by CI to GitHub's registry (they hold CC BY-NC 4.0 demo data with real faces: non-commercial use only):
 #   ghcr.io/bogdan-mario/hackstage:latest        CPU image, newest main
 #   ghcr.io/bogdan-mario/hackstage:latest-intel  Intel iGPU / NPU image (OpenVINO)
-# Pulling needs a GitHub login with read access to the repository, once per machine:
+# If the package is private, pulling needs a GitHub login with read access to the repository, once per machine:
 #   gh auth token | docker login ghcr.io -u <your GitHub user> --password-stdin   (the token needs the read:packages scope:
 #   gh auth refresh -s read:packages)
 # By hand:

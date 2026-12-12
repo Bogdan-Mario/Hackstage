@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Hackstage demo image. Build it with `sh scripts/build_image.sh` or `scripts/start.sh docker` (committed files, data included).
-# The demo data (ChokePoint, CC BY-NC 4.0, real faces) is non-commercial: never push this image to a PUBLIC registry.
-# CI publishes it to ghcr.io as a private package only, and refuses to if the repository is public.
+# The demo data (ChokePoint, CC BY-NC 4.0, real faces) is non-commercial: credit the authors, no commercial use.
+# CI publishes it to ghcr.io; publishing from a public repository is temporarily allowed (see .github/workflows/ci.yml).
 #
 #   ACCEL=cpu    (default) plain onnxruntime, runs anywhere
 #   ACCEL=intel  onnxruntime-openvino + the Intel GPU compute runtime: models run on an Intel iGPU passed in with
