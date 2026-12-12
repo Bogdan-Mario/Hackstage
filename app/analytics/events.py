@@ -21,7 +21,7 @@ _ALLOWED = {"new": {"acknowledge", "dispatch", "false_alarm", "resolve"},
             "dispatched": {"resolve", "false_alarm"}}
 FALSE_ALARM_REASONS = ("sitting_group", "crowd_surfing", "dancing", "kneeling", "picking_up", "photographer",
                        "asleep", "lighting_or_glare", "authorised_person", "owner_nearby", "camera_work",
-                       "planned_or_drill", "other")
+                       "planned_or_drill", "play_or_sport", "harmless_object", "other")
 
 # What the operator sees for each event type: a plain title, the one-line meaning, and what dispatching sends.
 META = {
@@ -33,6 +33,8 @@ META = {
     "tailgating_suspected": ("Possible tailgating at a door", "More people came through a controlled door than passes were accepted.", "Send security to the door"),
     "crowd_density_high": ("Zone is very crowded", "A zone has stayed above the safe crowd density.", "Send stewards"),
     "queue_overload": ("Long queue building", "A line at a toilet, bar or food stand has stayed over its limit.", "Send staff"),
+    "violence_suspected": ("Possible fight", "Two people are close together and one is making fast striking movements. Evidence is being recorded.", "Send security"),
+    "dangerous_object": ("Possible knife or blunt weapon", "Something that looks like a knife, bat or scissors is next to a person. The detector can be wrong: look first. Evidence is being recorded.", "Send security"),
     "crowd_panic": ("Crowd suddenly running", "Many people started moving much faster than normal here.", "Send security"),
 }
 
@@ -131,7 +133,8 @@ def dispatch_payload(row: dict, operator: str) -> dict:
     what = META.get(row["type"], (row["type"],))[0]
     ask = {"unattended_bag": "Please send security to check it. Do not touch it.",
            "restricted_area_entry": "Please send security to check.", "camera_tamper": "Please send security to check the camera.",
-           "crowd_panic": "Please send security to check.",
+           "crowd_panic": "Please send security to check.", "violence_suspected": "Please send security to check. A video clip is kept as evidence.",
+           "dangerous_object": "Please send security to check. Approach with care. A video clip is kept as evidence.",
            "crowd_density_high": "Please send stewards to ease the crowd.",
            "queue_overload": "Please send staff to the queue.",
            "tailgating_suspected": "Please send security to the door."}.get(row["type"], "Please send a medic.")
