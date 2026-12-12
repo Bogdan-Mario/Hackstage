@@ -84,3 +84,6 @@ for demo zones nobody measured. Show the type next to the zone name, and keep th
 3. Wait a minute: a queue alert and the heightened-watch badge appear by themselves (demo zones on the `door-crowd` camera).
 4. Open `/venues` (or your new panel): one toilet queue should turn full while the other stays quiet, with the "Steer people" banner.
 5. Simulate events by hand if you need a specific type: `POST /api/events/simulate` with `{"type": "unattended_bag", "zone_type": "demo"}`.
+
+## 6. Phone pages (standalone, done by backend; the console can link to them)
+`static/staff.html` (`/s/<token>`), `static/report.html` (`/report`), `static/phone.html` with find-a-friend (`/m/<token>`) and `static/venues.html` (`/venues`) are self-contained pages. Possible console work: a "Report page" link or QR code, pings shown in the Friend groups tab, a `report_*` icon for guest-report events (they already get the Medical or Security tag).

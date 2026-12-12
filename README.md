@@ -30,7 +30,7 @@ API: `POST /api/search` (multipart `video`, `threshold`, `files[]`) then poll `G
 ## Evaluate
 - `scripts/eval_threshold.py data/lfw/people 100` – true/false match rates per threshold (LFW).
 - `scripts/run_offline.py data/video/synthetic_gate.mp4 3 [--annotate]` – run + score against ground truth.
-- `.venv\Scripts\python.exe -m pytest tests -q` – tests (87).
+- `.venv\Scripts\python.exe -m pytest tests -q` – tests (142 pass, 1 skipped when the push key is not set).
 
 ## Dashboard tabs
 **Live monitor** (cameras + alerts to check, with side-by-side photo comparison and Undo) · **Cases** (last seen per person) ·
@@ -62,3 +62,12 @@ Decisions and licences: `docs/DECISIONS.md`, `docs/LICENCES.md`.
 ## Honest status (proof of concept)
 Face matching: 10/10 targets, 0 false alerts on the ChokePoint walking clip. Fall detection: 11 of 16 GMDCSA-24 falls
 caught (demo timers), no false alarms on the 2 sleeping clips. Crowd density runs live on the crowded ChokePoint clip (counts people in a zone; the floor size in the demo zone is assumed, not measured; no accuracy figures yet).
+
+## Phones (all optional, all text only)
+- **Staff alerts and act-from-phone** (`/s/<token>`): one private link per staff phone. Serious events (falls, person down, panic, bag left, plus fire, medical and lost-child reports) push to the phone with a cooldown and a cap; the page lets staff acknowledge, dispatch, resolve or mark a false alarm. Face matches are never pushed.
+- **Report a problem** (`/report`, share it as a QR code with `scripts/report_qr.py`): any guest picks a category and a zone, no photo, name or number; rate limited, repeats merge into one event with a count.
+- **Find a friend** (`/m/<token>`, the friend page): ping someone in your own group; their phone buzzes and they choose whether to answer, and only share an area name. Same group only, a cooldown, a cap, a mute switch, deleted after 30 minutes.
+- **Public address**: `cloudflared tunnel --url http://localhost:8765`. A guard in `app/api.py` lets a tunnelled request reach only the phone pages; the console stays closed. Setup in `docs/SETUP.md` ("Phones and the public address").
+
+## Crowd rules
+Dense zones get closer watching (analysis runs more often, a badge on the camera tile), long queues at toilets, bar and food raise a team alert, and the **Queues** tab (`/venues`) shows which places are quiet or full with a "steer people to" tip. Settings: `crowd` in `configs/analytics.yaml`.

@@ -97,3 +97,12 @@ With an NVIDIA GPU, install `onnxruntime-gpu` instead of `onnxruntime` for speed
 ## Notes
 - The crowded ChokePoint clips (`door-crowd` camera) are not fetched automatically; add them by hand if wanted.
 - Face alerts and friend-group demo data are created in the dashboard or with `scripts/seed_groups.py` after the app is up.
+
+## Phones and the public address (optional)
+Needs: `pywebpush` and `segno` (in `requirements.txt`), `cloudflared` (free, no account: `winget install Cloudflare.cloudflared`), and push keys.
+1. Keys: `python scripts/make_vapid.py` creates `HS_VAPID_PUBLIC_KEY`, `HS_VAPID_PRIVATE_KEY`, `HS_VAPID_SUBJECT` as user environment variables (never in a file; open a new terminal after). Changing them makes every phone subscribe again.
+2. Start the app with `HS_PHONE_ALERTS=1` (optionally `HS_PHONE_CONSOLE_FIRST_S=10` to shorten the 30 s console-first wait for a demo).
+3. Tunnel: `cloudflared tunnel --no-autoupdate --url http://localhost:8765` prints an `https://….trycloudflare.com` address. It changes on every start. Only the phone pages are reachable through it (`/s/`, `/m/`, `/report`, their `/api/` parts and `/sw.js`); everything else answers 404.
+4. Staff phone: `POST /api/staff-devices` returns a private `/s/<token>` link; open it on the phone (iPhone: Safari, Share, Add to Home Screen, open from the icon, Allow alerts). Revoke with `DELETE /api/staff-devices/<id>`.
+5. Friends: `python scripts/seed_groups.py`, then open a member's `/m/<token>` link on each phone. Guests: `python scripts/report_qr.py https://<tunnel address>` makes the QR code for `/report`.
+Settings: `phone_alerts`, `reports`, `friend_ping`, `crowd` in `configs/analytics.yaml`. After the demo: stop the tunnel and delete the staff device.

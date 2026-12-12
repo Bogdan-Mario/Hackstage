@@ -2,7 +2,7 @@
 
 Living list of what is decided but not built yet. Newest decisions first. Docs (DEMO.md, PROGRESS.md, README refresh) are done last.
 
-## Phone alerts (decided, not built)
+## Phone alerts (BUILT and tested on an iPhone; kept as a record)
 
 Goal for the demo: **one phone only (the team lead's), not the whole staff.** Friends' phone messages already exist and are separate.
 
@@ -35,7 +35,9 @@ Anti-spam rules for everything:
 4. Sender `app/analytics/phone.py`: polls the event table every 3 s, applies tier, 30 s console-first check, cooldown, cap and the single "more alerts" summary; opt-in with `HS_PHONE_ALERTS=1` (`HS_PHONE_CONSOLE_FIRST_S=0` for a quick demo).
 5. Tests: `tests/analytics/test_phone.py` (policy) and `test_phone_api.py` (guard, link, subscribe, key loads).
 
-### Still to do
+### Still to do (phones)
+- Done since: act-from-phone buttons, `/report` page with QR script, find-a-friend ping (all pushed to main).
+- Open: relax the demo cap and cooldown with env vars (not done); friend pings are not shown in the colleague's Friend groups tab; a permanent address needs a free Cloudflare account and a domain.
 - **Real phone test over the tunnel** (needs the user's go-ahead to open a public tunnel): start the demo with `HS_PHONE_ALERTS=1` and the VAPID variables, run `cloudflared tunnel --url http://localhost:8765`,
   create the device, open its link on the phone (iPhone: Add to Home Screen first, then open it from there), tap "Allow alerts", press the test push.
 - Quick tunnel addresses change every run: a phone must open the new link again (the subscription itself survives, the page address does not).

@@ -1,13 +1,16 @@
-# Hackstage – progress (last updated Sat 2026-12-12, early morning)
+# Hackstage – progress (last updated Sat 2026-12-12, evening)
 
-**Deadline: Saturday 2026-12-12 22:00.** Hackathon, judged, festival theme. Solo on Friday night; 3 teammates join Saturday.
+**Deadline: Sunday 2026-12-13 at 10:00.** Hackathon, judged, festival theme "Beach Please!". Team of four.
 
 ## What it is
 Face recognition on camera feeds that alerts security when an **enrolled** missing person or person of
 interest appears. Watchlist-only matching: non-matching faces are discarded, never stored. A human confirms
 every alert. Everything is audit-logged.
 
-## Done (all working, 27 tests passing)
+## Done (142 tests passing)
+- **Beyond the face system** (see README "Two parts" and "Phones"): falls, crowd density with heightened watch, bags, restricted areas, tailgating, camera tamper, sudden dispersal (panic), queue rules and the Queues tab, an operator event queue, staff phone alerts with act-from-phone, a guest problem-report page, find-a-friend pings, Dockerfile and Kubernetes files (never run).
+
+## Done earlier (face system)
 - Engine: InsightFace (SCRFD + ArcFace buffalo_l) on the GPU, quality gates, watchlist matcher (cosine, 0.50 alert / 0.38 review).
 - Pipeline: tracker + debounce (2 strong sightings) + 30 s cooldown per person per camera.
 - API (FastAPI) + SQLite + WebSocket: persons, alerts (confirm / dismiss / undo), cameras, MJPEG stream, stats, cases, audit, optional token (`HS_TOKEN`).
@@ -49,4 +52,5 @@ Data folders (`data/lfw`, `data/video`, `data/demo`) are generated; see README "
 ## Not done / known limits
 - Demo uses synthetic composited faces; accuracy on real crowd video will be lower.
 - No tests for the browser UI (checked manually); full search flow tested via API, not by uploading in the browser.
-- Not committed to git (folder is not a git repo).
+- Docker image and Kubernetes were written but never built or run.
+- Phone features need HTTPS (Cloudflare quick tunnel; the address changes on each start). Staff alerts were tested on one iPhone 15 only.

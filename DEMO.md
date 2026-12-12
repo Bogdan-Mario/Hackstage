@@ -45,3 +45,10 @@ optional access token · legal review (GDPR / EU AI Act) needed before real depl
 - Feeds black / page frozen: close extra tabs, reload one tab. Two cameras at once is heavy on a weak laptop; remove one.
 - No alerts: wait for the video to reach 20 s, or check the Watchlist tab has 6 people.
 - Port 8000 is taken on this machine: always use 8765.
+
+## 7. Phones and crowd rules (about 90 s, optional)
+- **Queues tab**: three demo queues (bar, toilets, food) go quiet, busy, full; a red banner and "steer people from X to Y".
+- **Staff phone**: a serious event (fall on `room-1`) buzzes the team lead's iPhone; open it, tap **Acknowledge** / **Dispatch medic**. Say: the console comes first, the phone only gets what nobody took, and never a face.
+- **Report a problem**: scan the QR code, send "Someone needs a medic" for Main stage; it appears as "Medical help requested (guest report)" and a second report becomes "2 reports".
+- **Find a friend**: two phones of the same group; Ping, the other phone buzzes and answers "I'm near Beach bar". Say: nobody is tracked, the friend decides, only an area name is shared.
+- Before the demo: start the tunnel, open the new addresses on the phones (the address changes on every tunnel start), delete the staff device afterwards.
