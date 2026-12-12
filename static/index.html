@@ -731,6 +731,20 @@
   .cam .bar { padding: 6px 12px; }
   .legend { padding: 6px 12px; gap: 12px; }
 
+  /* one camera filling the screen: click its picture; Esc, × or another click closes it, ← → switch cameras */
+  .cam img { cursor: pointer; }
+  .cam .max-x, .cam .max-hint { display: none; }
+  body.has-max { overflow: hidden; }
+  .cam.max {
+    position: fixed; inset: 0; z-index: 40; border-radius: 0; border: 0;
+    display: flex; flex-direction: column; background: #000;
+  }
+  .cam.max .bar { padding: 10px 18px; }
+  .cam.max .bar b { font-size: 15px; }
+  .cam.max img { flex: 1; min-height: 0; max-height: none; height: 100%; object-fit: contain; cursor: pointer; }
+  .cam.max .max-x { display: inline-flex; }
+  .cam.max .max-hint { display: inline; }
+
   /* alerts stay in a panel that follows the screen and scrolls inside itself */
   .live > div:last-child { position: sticky; top: 70px; }
   .alerts { max-height: calc(100vh - 240px); min-height: 240px; padding-right: 6px; gap: 8px; }
@@ -1055,12 +1069,28 @@ async function loadStats() {
 /* ---------- cameras ---------- */
 const tiles = new Map();
 const camsBox = $('#cams');
+let maxed = null;   // id of the camera filling the screen, or null
+function maximize(id) {
+  if (maxed) tiles.get(maxed)?.root.classList.remove('max');
+  maxed = id && tiles.has(id) ? id : null;
+  if (maxed) tiles.get(maxed).root.classList.add('max');
+  document.body.classList.toggle('has-max', !!maxed);
+}
+document.addEventListener('keydown', (ev) => {
+  if (!maxed || ev.target.closest('input, textarea, select')) return;
+  if (ev.key === 'Escape') { maximize(null); ev.preventDefault(); }
+  if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+    const ids = [...tiles.keys()], i = ids.indexOf(maxed);
+    maximize(ids[(i + (ev.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length]);
+    ev.preventDefault();
+  }
+});
 function setVis(box, mode) { for (const b of box.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); }
 async function loadCameras() {
   let cams;
   try { cams = await api('/api/cameras'); } catch (e) { camsBox.replaceChildren(el('div', { class: 'empty err' }, 'Cannot reach the server: ' + e.message)); tiles.clear(); return; }
   const ids = new Set(cams.map((c) => c.id));
-  for (const [id, t] of tiles) if (!ids.has(id)) { t.root.remove(); tiles.delete(id); }
+  for (const [id, t] of tiles) if (!ids.has(id)) { t.root.remove(); tiles.delete(id); if (maxed === id) maximize(null); }
   camsBox.querySelector('.empty')?.remove();
   for (const c of cams) {
     let t = tiles.get(c.id);
@@ -1080,9 +1110,14 @@ async function loadCameras() {
           setVis(vis, r.vision);
         } catch (e) { toast(e.message, 'bad'); }
       };
+      const close = el('button', { class: 'btn small max-x', type: 'button', title: 'Back to all cameras (Esc)', 'aria-label': 'Close full view' }, '✕');
+      close.onclick = () => maximize(null);
+      const img = el('img', { 'data-src': `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` });
+      img.onclick = () => maximize(maxed === c.id ? null : c.id);
       const root = el('div', { class: 'cam' },
-        el('div', { class: 'bar' }, dot, el('b', {}, c.id), meta, el('span', { class: 'tools' }, vis, rm)),
-        el('img', { 'data-src': `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` }),
+        el('div', { class: 'bar' }, dot, el('b', {}, c.id), meta,
+          el('span', { class: 'mute max-hint' }, '← → other cameras · Esc to close'), el('span', { class: 'tools' }, vis, rm, close)),
+        img,
         el('div', { class: 'legend' },
           el('span', {}, el('i', { class: 'sw', style: 'background:#3a9a72' }), 'Face seen, not on watchlist (not saved)'),
           el('span', {}, el('i', { class: 'sw', style: 'background:#c28d2c' }), 'Missing person match'),
