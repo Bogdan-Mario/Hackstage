@@ -165,7 +165,9 @@ def test_a_track_that_disappears_while_down_is_forgotten_without_error():
     rule = CFG["zone_types"]["walkway"]
     for t, o in seq:
         det.update(t, [o], lambda o: ("w", "walkway", rule))
-    assert det.update(seq[-1][0] + 10, [], lambda o: ("w", "walkway", rule)) == []
+    ev = det.update(seq[-1][0] + 10, [], lambda o: ("w", "walkway", rule))   # still held as down
+    assert {e["type"] for e in ev} <= {"possible_fall", "person_down_still"}
+    assert det.update(seq[-1][0] + 30, [], lambda o: ("w", "walkway", rule)) == []   # held no longer than down_hold_s
     assert det._tracks == {}
 
 

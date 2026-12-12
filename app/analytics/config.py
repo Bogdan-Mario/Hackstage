@@ -9,7 +9,7 @@ import yaml
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "configs" / "analytics.yaml"
 _REQUIRED = {
     "zone_types": ("analysed", "lying_normal", "down_still_s"),
-    "fall": ("fall_window_s", "confirm_s", "horizontal_torso_deg", "sitting_leg_ratio", "down_max_leg_ratio",
+    "fall": ("fall_window_s", "confirm_s", "horizontal_torso_deg", "sitting_leg_ratio", "down_max_leg_ratio", "collapse_ratio", "collapse_aspect", "ref_height_window_s", "down_hold_s",
              "still_speed", "carried_speed", "carried_above_ratio", "min_keypoint_conf", "smoothing_s", "recover_s",
              "lost_track_s", "bystander_radius", "bystander_min", "dedupe_s"),
     "density": ("update_s", "smooth_s", "confirm_readings", "amber_per_m2", "red_per_m2", "hysteresis_per_m2",

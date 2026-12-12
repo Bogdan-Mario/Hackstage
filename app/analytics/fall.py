@@ -90,6 +90,8 @@ class _Track:
     last_seen: float = 0.0
     last_event_t: float = -1e9
     last_obs: Obs | None = None
+    heights: deque = field(default_factory=deque)   # (t, box height) while upright: the standing-height reference
+    last_fe: Features | None = None
     speed: float = 0.0
     snap_conf: float = 0.0
 
@@ -168,12 +170,24 @@ class FallDetector:
         out: list[dict] = []
         seen = set()
         feats: dict[int, Features] = {}
+        f_ = self.f
         for obs in observations:
             fe = features(obs, self.f)
             if fe is None:
                 continue
             tr = self._tracks.setdefault(obs.track_id, _Track(last_seen=t))
-            tr.hist.append((t, fe)); tr.last_seen, tr.last_obs = t, obs
+            # a person whose box has collapsed to a wide, flat shape is down even if the torso angle in the image says
+            # otherwise (falls seen end-on); the reference height is kept while the person is down
+            if tr.state != DOWN:
+                while tr.heights and t - tr.heights[0][0] > f_["ref_height_window_s"]:
+                    tr.heights.popleft()
+            ref = max((h for _, h in tr.heights), default=0.0)
+            bw, bh = obs.bbox[2], obs.bbox[3]
+            if ref and fe.pose != DOWN and bh < f_["collapse_ratio"] * ref and bw >= f_["collapse_aspect"] * bh:
+                fe.pose, fe.horizontal = DOWN, True
+            elif fe.pose == UPRIGHT:
+                tr.heights.append((t, bh))
+            tr.hist.append((t, fe)); tr.last_seen, tr.last_obs, tr.last_fe = t, obs, fe
             while tr.hist and t - tr.hist[0][0] > max(self.f["smoothing_s"], self.f["fall_window_s"]) + 1.0:
                 tr.hist.popleft()
             tr.speed = self._speed(tr, t)
@@ -195,8 +209,17 @@ class FallDetector:
             if sm == DOWN and self._carried(obs, fe, tr, near):
                 sm = "carried"
             out += self._advance(tr, obs, fe, sm, t, zname, ztype, rule, near)
-        for tid in [k for k, v in self._tracks.items() if t - v.last_seen > self.f["lost_track_s"]]:
+        for tid in [k for k, v in self._tracks.items()
+                    if t - v.last_seen > (self.f["down_hold_s"] if v.state == DOWN else self.f["lost_track_s"])]:
             del self._tracks[tid]
+        # a person who was down and is no longer detected stays down for a while (lying low at the frame edge, occluded)
+        for tid, tr in self._tracks.items():
+            if tid in seen or tr.state != DOWN or tr.last_obs is None or tr.last_fe is None:
+                continue
+            zone = zone_of(tr.last_obs)
+            if zone is None or not zone[2]["analysed"]:
+                continue
+            out += self._advance(tr, tr.last_obs, tr.last_fe, DOWN, t, zone[0], zone[1], zone[2], [])
         return out
 
     def _advance(self, tr: _Track, obs: Obs, fe: Features, sm: str, t: float, zname: str, ztype: str,

@@ -60,5 +60,5 @@ review is required before any real deployment.
 Decisions and licences: `docs/DECISIONS.md`, `docs/LICENCES.md`.
 
 ## Honest status (proof of concept)
-Face matching: 10/10 targets, 0 false alerts on the ChokePoint walking clip. Fall detection: about 5 of 16 GMDCSA-24 falls
-caught, no false alarms on the sleeping clip. Density logic is unit-tested but not yet run on real video.
+Face matching: 10/10 targets, 0 false alerts on the ChokePoint walking clip. Fall detection: 11 of 16 GMDCSA-24 falls
+caught (demo timers), no false alarms on the 2 sleeping clips. Density logic is unit-tested but not yet run on real video.

@@ -28,6 +28,10 @@ fall:
   min_keypoint_conf: 0.3        # keypoints below this confidence are ignored
   smoothing_s: 0.75             # window for the pose label and the speed estimate
   recover_s: 1.0                # upright or sitting this long cancels the event
+  collapse_ratio: 0.4           # body box shrunk below this x the person's standing height, and wider than tall = down
+  collapse_aspect: 1.0          # ...width / height at least this (catches falls seen end-on, where the torso angle misleads)
+  ref_height_window_s: 8.0      # how far back the standing height is remembered
+  down_hold_s: 12.0             # a person who was down and drops out of detection is kept as down this long
   lost_track_s: 3.0             # a down person who is not seen for this long is forgotten
   bystander_radius: 3.0         # body heights; people within this count as bystanders
   bystander_min: 1              # bystanders that must stop or crouch before an alert in lying-normal zones
