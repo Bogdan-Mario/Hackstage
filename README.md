@@ -79,8 +79,8 @@ and puts every alert in front of a human who decides what happens next.
 </table>
 
 <div align="center">
-<img src="data/snapshots/evt-room-1-000002.jpg" width="560" alt="A stored safety-event snapshot: the person's head is blurred">
-<br><sub>A safety-event snapshot as stored: the head is blurred before the file is written.</sub>
+<img src="docs/assets/screenshot-live-monitor.png" alt="The V.A.L.I. live monitor: four camera feeds, a fall on room-1, and face-match alerts waiting for an operator to confirm">
+<br><sub>The live monitor: four cameras at full frame rate, a fall on <code>room-1</code>, and face matches waiting for a human to decide.</sub>
 </div>
 
 ## 🔒 Privacy by design
