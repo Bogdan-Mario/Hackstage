@@ -43,6 +43,15 @@
   button.dispatch { background:#8a2f3f; border-color:#c0485c; }
   button.dispatch.armed { background:#c0485c; }
   button.ghost { background:transparent; color:var(--text); border-color:var(--line); }
+  .where { display:grid; grid-template-columns:1fr auto; gap:8px; align-items:end; }
+  .where label { font-size:13px; color:var(--mute); display:grid; gap:4px; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .seg button { width:auto; border:0; border-radius:0; padding:11px 12px; background:transparent; color:var(--text); font-weight:600; }
+  .seg button[aria-pressed="true"] { background:var(--em); color:#fff; }
+  .seg button.busy[aria-pressed="true"] { background:#8a2f3f; }
+  .ev.mine { border-left-color:#22d3ee; box-shadow:0 0 0 2px rgba(34,211,238,.45); }
+  .mine-tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 8px; border-radius:99px; background:#0e7490; color:#fff; margin-right:6px; vertical-align:2px; }
+  button.go { background:#0e7490; border-color:#22d3ee; }
   .offline { background:#3a1d24; border:1px solid var(--bad); color:#f1c6cd; border-radius:10px; padding:10px 14px; font-size:14px; }
   select { width:100%; padding:11px; border-radius:10px; border:1px solid var(--line); background:var(--s2); color:var(--text); font:inherit; }
 </style>
@@ -51,6 +60,13 @@
 <header><b>V.A.L.I.</b><h1 id="who">Staff alerts</h1></header>
 <main>
   <div id="offline" class="offline" role="status" hidden>Connection lost – retrying…</div>
+  <div class="card">
+    <div class="where">
+      <label>My post<select id="post"><option value="">Not set</option></select></label>
+      <div class="seg" role="group" aria-label="Am I free?"><button type="button" data-s="available" aria-pressed="true">Free</button><button type="button" class="busy" data-s="busy" aria-pressed="false">Busy</button></div>
+    </div>
+    <p class="mute" style="margin:8px 0 0;font-size:13px">The control room sends the nearest free steward. Set your post and say when you are busy.</p>
+  </div>
   <div class="card">
     <p id="state" class="mute">Checking…</p>
     <button id="enable" type="button" hidden>Allow alerts on this phone</button>
@@ -77,6 +93,11 @@ async function load() {
   if (!r.ok) { $('#state').textContent = r.status === 404 ? 'This link is not valid any more. Ask for a new one.' : 'The server had a problem. Retrying…'; return; }
   state = await r.json();
   $('#who').textContent = state.name;
+  const sel = $('#post');
+  if (sel.options.length !== state.posts.length + 1) sel.replaceChildren(el('option', '', 'Not set'), ...state.posts.map((p) => { const o = el('option', '', p.label); o.value = p.id; return o; }));
+  sel.firstChild.value = '';
+  if (document.activeElement !== sel) sel.value = state.post || '';
+  for (const b of document.querySelectorAll('.seg button')) b.setAttribute('aria-pressed', String(b.dataset.s === state.status));
   const can = 'serviceWorker' in navigator && 'PushManager' in window;
   $('#state').replaceChildren(...(state.push ? [el('span', 'ok', 'Alerts are on for this phone.')] : [document.createTextNode(can ? 'Alerts are off for this phone.' : 'This browser cannot receive alerts. On iPhone: Share, then Add to Home Screen, and open it from there.')]));
   $('#enable').hidden = state.push || !can || !state.push_key;
@@ -95,10 +116,21 @@ async function act(eid, action, body = {}) {
     if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.detail || 'Could not do that'); }
   } finally { busy = false; armed = null; loadEvents(); }
 }
+async function post(path, body) {
+  const r = await fetch(`/api/s/${encodeURIComponent(token)}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || 'Could not do that'); }
+  return r.json();
+}
+$('#post').onchange = async (ev) => { try { await post('post', { post: ev.target.value || null }); load(); } catch (e) { alert(e.message); } };
+for (const b of document.querySelectorAll('.seg button')) b.onclick = async () => { try { await post('status', { status: b.dataset.s }); load(); } catch (e) { alert(e.message); } };
+// a QR code at a steward post opens /s/<token>?post=<id>: that sets the post in one scan
+const postFromQr = new URLSearchParams(location.search).get('post');
+if (postFromQr) post('post', { post: postFromQr }).then(load).catch((e) => alert(e.message));
 function card(e, reasons) {
   const g = GROUP[e.type] || 'security';
   const btn = (label, cls, fn) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; return b; };
   const acts = el('div', 'acts');
+  if (e.mine && !e.accepted) acts.append(btn('On my way', 'go wide', async () => { try { await post(`events/${encodeURIComponent(e.id)}/accept`, {}); } catch (x) { alert(x.message); } loadEvents(); load(); }));
   if (e.status === 'new') acts.append(btn('Acknowledge', '', () => act(e.id, 'acknowledge')));
   if (e.status === 'new' || e.status === 'acknowledged') {
     const sure = armed === e.id;
@@ -112,9 +144,9 @@ function card(e, reasons) {
     acts.append(sel);
   }
   const where = e.zone && e.zone !== e.camera_id ? `${e.zone} (${e.camera_id})` : e.camera_id;
-  const c = el('div', `card ev ${e.status}${e.id === focusId ? ' hit' : ''}`,
-    el('h2', '', el('span', 'tag ' + g, g), e.title || e.type), el('div', 'meaning', e.meaning || ''),
-    el('div', 'facts', `${where} · ${new Date(e.ts_alert * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${WORDS[e.status] || e.status}`),
+  const c = el('div', `card ev ${e.status}${e.id === focusId ? ' hit' : ''}${e.mine ? ' mine' : ''}`,
+    el('h2', '', e.mine ? el('span', 'mine-tag', e.accepted ? 'YOU ARE ON IT' : 'SENT TO YOU') : '', el('span', 'tag ' + g, g), e.title || e.type), el('div', 'meaning', e.meaning || ''),
+    el('div', 'facts', `${where} · ${new Date(e.ts_alert * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${WORDS[e.status] || e.status}${e.assigned_to ? ' · ' + e.assigned_to + ' is on it' : ''}`),
     e.note ? el('div', 'note', e.note) : '', acts);
   if (e.id === focusId) setTimeout(() => c.scrollIntoView({ block: 'center' }), 50);
   return c;

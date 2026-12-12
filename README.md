@@ -38,7 +38,8 @@ and puts every alert in front of a human who decides what happens next.
 - **Watchlist-only face matching**: only people deliberately enrolled (a missing child, a person of interest) are looked for.
   Every other face is compared in memory and discarded, never stored.
 - **Find a person in recorded footage**: upload a few photos, get a timeline of sightings, the last-seen time and a *Watch* button.
-- **Cases**: one card per person, "last seen 2 min ago on gate-1".
+- **Cases**: one card per person, "last seen 2 min ago on gate-1", and a **last-seen trail**: every sighting on the
+  site map in order, with the snapshots ("last seen at Main gate, coming from Toilets north").
 - **ID cards** with height, hair and eye colour, cross-checked against the camera picture.
 - **Friend groups**: friends of a confirmed missing person get a phone alert, and can ping each other with consent.
 
@@ -62,6 +63,8 @@ and puts every alert in front of a human who decides what happens next.
 - Live camera wall: maximise a camera, switch with the arrow keys.
 - Side-by-side photo comparison, *Same person* / *Not them*, Undo.
 - Event queue: acknowledge, dispatch, false alarm, resolve.
+- **Dispatch by location**: "Send Ana (First aid post, 21 m)": the nearest free steward's phone gets the job.
+- **Shift handover report**: open items, response times, false alarms, outages and who did what, printable.
 - **Night** and **Smoke** picture modes for dark or hazy scenes.
 - Roles (viewer / operator / admin), audit log of every action.
 
@@ -69,7 +72,8 @@ and puts every alert in front of a human who decides what happens next.
 <td valign="top">
 
 ### 📱 Phones (text only)
-- **Staff alerts**: serious events push to a staff phone, which can act on them.
+- **Staff alerts**: serious events push to a staff phone, which can act on them. Stewards set their post and
+  whether they are free; a job sent to them comes first, with *On my way*.
 - **Report a problem**: guests scan a QR code, pick a category and a zone. No photo, name or number.
 - **Find a friend** inside your own group, answered only if they choose to.
 - A tunnel guard keeps the console closed to the public internet.
@@ -152,6 +156,7 @@ Settings are environment variables (the project's code name was *Hackstage*, hen
 | `HS_DISPATCH_WEBHOOK` | none | Text-only webhook for dispatched events |
 
 Watcher thresholds live in [`configs/analytics.yaml`](configs/analytics.yaml); zones, restricted areas and doors in `configs/zones.yaml`, `restricted.yaml` and `doors.yaml`.
+The site map (camera positions, steward posts, report areas, in metres) is [`configs/site.yaml`](configs/site.yaml); `HS_SITE_CONFIG` points to another one.
 </details>
 
 ## ⚡ Hardware acceleration

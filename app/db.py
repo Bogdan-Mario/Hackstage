@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS phone_alerts(
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, actor TEXT NOT NULL,
   action TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS event_actions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL, ts REAL NOT NULL, action TEXT NOT NULL,
+  actor TEXT NOT NULL, reason TEXT, device_id TEXT);
+CREATE INDEX IF NOT EXISTS event_actions_ts ON event_actions(ts);
+CREATE INDEX IF NOT EXISTS event_actions_event ON event_actions(event_id);
 CREATE INDEX IF NOT EXISTS alerts_person_ts ON alerts(person_id, ts);
 CREATE INDEX IF NOT EXISTS events_status_ts ON events(status, ts_alert);
 CREATE INDEX IF NOT EXISTS events_ts ON events(ts_alert);
@@ -75,6 +80,14 @@ class Database:
             mcols = [r["name"] for r in self._c.execute("PRAGMA table_info(group_members)")]
             if "mute_pings" not in mcols:  # a friend can switch pings off
                 self._c.execute("ALTER TABLE group_members ADD COLUMN mute_pings INTEGER NOT NULL DEFAULT 0")
+            scols = [r["name"] for r in self._c.execute("PRAGMA table_info(staff_devices)")]
+            for col, decl in (("post", "TEXT"), ("status", "TEXT NOT NULL DEFAULT 'available'"), ("status_ts", "REAL")):
+                if col not in scols:   # where a steward is posted and whether they are free (dispatch by location)
+                    self._c.execute(f"ALTER TABLE staff_devices ADD COLUMN {col} {decl}")
+            ecols = [r["name"] for r in self._c.execute("PRAGMA table_info(events)")]
+            for col, decl in (("assigned_to", "TEXT"), ("assigned_ts", "REAL")):
+                if col not in ecols:   # the staff phone an event was dispatched to
+                    self._c.execute(f"ALTER TABLE events ADD COLUMN {col} {decl}")
             acols = [r["name"] for r in self._c.execute("PRAGMA table_info(alerts)")]
             if "attr_check" not in acols:  # result of comparing the sighting with the ID card, as JSON
                 self._c.execute("ALTER TABLE alerts ADD COLUMN attr_check TEXT")
@@ -122,6 +135,16 @@ class Database:
 
     def alert_counts(self) -> dict[str, int]:
         return {r["status"]: r["n"] for r in self._q("SELECT status, COUNT(*) n FROM alerts GROUP BY status")}
+
+    def trail(self, person_id: str, since: float = 0.0, include_dismissed: bool = False) -> list[dict]:
+        """Every sighting of one watchlist person since `since`, oldest first (where they went, camera by camera)."""
+        sql = "SELECT id, ts, camera, status, score, confidence FROM alerts WHERE person_id=? AND ts>=?"
+        if not include_dismissed:
+            sql += " AND status != 'dismissed'"   # an operator said "not them": not part of where they went
+        return [dict(r) for r in self._q(sql + " ORDER BY ts", (person_id, since))]
+
+    def alerts_between(self, since: float, until: float) -> list[dict]:
+        return [self._alert_row(r) for r in self._q("SELECT * FROM alerts WHERE ts >= ? AND ts < ? ORDER BY ts", (since, until))]
 
     def cases(self) -> dict[str, dict]:
         """Per watchlist person: how often seen, where/when last, and how many alerts are in each state."""
@@ -300,8 +323,10 @@ class Database:
         rows = self._q("SELECT * FROM events WHERE camera_id=? AND type=? AND ts_alert>=?", (camera_id, etype, since_ts))
         return [self._event_row(r) for r in rows]
 
+    _EVENT_FIELDS = {"status", "reason", "note", "handled_by", "handled_ts", "snapshot", "clip", "assigned_to", "assigned_ts"}
+
     def update_event(self, eid: str, **fields) -> dict | None:
-        allowed = {"status", "reason", "note", "handled_by", "handled_ts", "snapshot", "clip"}
+        allowed = self._EVENT_FIELDS
         sets = {k: v for k, v in fields.items() if k in allowed}
         if sets:
             self._q(f"UPDATE events SET {','.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), eid))
@@ -310,8 +335,7 @@ class Database:
     def transition_event(self, eid: str, from_states, **fields) -> dict | None:
         """Change an event only if it is still in one of `from_states` (one UPDATE, so when a console and a staff phone
         act at the same moment exactly one of them wins). Returns the new row, or None when the event had moved on."""
-        allowed = {"status", "reason", "note", "handled_by", "handled_ts", "snapshot", "clip"}
-        sets = {k: v for k, v in fields.items() if k in allowed}
+        sets = {k: v for k, v in fields.items() if k in self._EVENT_FIELDS}
         states = tuple(from_states)
         with self.tx():
             changed = self._c.execute(
@@ -319,10 +343,32 @@ class Database:
                 (*sets.values(), eid, *states)).rowcount
         return self.get_event(eid) if changed else None
 
+    def events_between(self, since: float, until: float) -> list[dict]:
+        """Events raised in the window, plus older ones still open at its end (they are part of the hand-over)."""
+        rows = self._q("SELECT * FROM events WHERE (ts_alert >= ? AND ts_alert < ?) OR"
+                       " (ts_alert < ? AND status IN ('new','acknowledged','dispatched')) ORDER BY ts_alert", (since, until, since))
+        return [self._event_row(r) for r in rows]
+
+    def add_event_action(self, event_id: str, action: str, actor: str, reason: str | None = None,
+                         device_id: str | None = None, ts: float | None = None) -> None:
+        self._q("INSERT INTO event_actions(event_id,ts,action,actor,reason,device_id) VALUES(?,?,?,?,?,?)",
+                (event_id, ts or time.time(), action, actor, reason, device_id))
+
+    def event_actions(self, event_ids: list[str] | None = None, since: float | None = None) -> list[dict]:
+        if event_ids is not None:
+            if not event_ids:
+                return []
+            rows = self._q(f"SELECT * FROM event_actions WHERE event_id IN ({','.join('?' * len(event_ids))}) ORDER BY ts",
+                           tuple(event_ids))
+        else:
+            rows = self._q("SELECT * FROM event_actions WHERE ts >= ? ORDER BY ts", (since or 0,))
+        return [dict(r) for r in rows]
+
     def purge_events_older_than(self, cutoff_ts: float) -> list[str]:
         """Retention: delete old events and return the snapshot and clip paths so the files can be removed."""
         with self.tx() as x:
             rows = x("SELECT snapshot, clip FROM events WHERE ts_alert < ?", (cutoff_ts,))
+            x("DELETE FROM event_actions WHERE event_id IN (SELECT id FROM events WHERE ts_alert < ?)", (cutoff_ts,))
             x("DELETE FROM events WHERE ts_alert < ?", (cutoff_ts,))
         return [p for r in rows for p in (r["snapshot"], r["clip"]) if p]
 
@@ -398,6 +444,16 @@ class Database:
         self._q("UPDATE staff_devices SET push_sub=? WHERE token=?", (sub_json, token))
         return True
 
+    def staff_by_id(self, did: str) -> dict | None:
+        rows = self._q("SELECT * FROM staff_devices WHERE id=?", (did,))
+        return dict(rows[0]) if rows else None
+
+    def set_staff_post(self, did: str, post: str | None) -> None:
+        self._q("UPDATE staff_devices SET post=? WHERE id=?", (post, did))
+
+    def set_staff_status(self, did: str, status: str) -> None:
+        self._q("UPDATE staff_devices SET status=?, status_ts=? WHERE id=?", (status, time.time(), did))
+
     def delete_staff_device(self, did: str) -> None:
         self._q("DELETE FROM staff_devices WHERE id=?", (did,))
         self._q("DELETE FROM phone_alerts WHERE device_id=?", (did,))
@@ -411,6 +467,12 @@ class Database:
 
     def audit(self, actor: str, action: str, detail: str = "") -> None:
         self._q("INSERT INTO audit(ts,actor,action,detail) VALUES(?,?,?,?)", (time.time(), actor, action, detail))
+
+    def audit_between(self, since: float, until: float, action: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM audit WHERE ts >= ? AND ts < ?", [since, until]
+        if action:
+            sql, args = sql + " AND action = ?", args + [action]
+        return [dict(r) for r in self._q(sql + " ORDER BY ts", tuple(args))]
 
     def list_audit(self, limit: int = 200) -> list[dict]:
         return [dict(r) for r in self._q("SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,))]

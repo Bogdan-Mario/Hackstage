@@ -16,7 +16,8 @@ Festivals lose people and have incidents. Security can't watch every face on eve
 
 ## 3. Live detection (60 s)  - main screen
 - Gate camera feed: every face gets a thin green box, matched people get a coloured box + name + score. The header shows "faces checked · 0 bystanders stored" climbing live.
-- Show the **Cases** tab: one card per person with "last seen 2 min ago on gate-1".
+- Show the **Cases** tab: one card per person with "last seen 2 min ago on gate-1". Press **Trail** on a person seen on
+  two cameras: numbered pins on the site map, arrows between cameras, "last seen at Main gate, coming from Toilets north door".
 - Alert appears with a snapshot, camera, time, score and case ID. Point out it needed several consistent
   sightings (no one-frame flukes) and a 30 s cooldown per person per camera.
 
@@ -51,6 +52,9 @@ optional access token · legal review (GDPR / EU AI Act) needed before real depl
 ## 7. Phones and crowd rules (about 90 s, optional)
 - **Queues tab**: three demo queues (bar, toilets, food) go quiet, busy, full; a red banner and "steer people from X to Y".
 - **Staff phone**: a serious event (fall on `room-1`) buzzes the team lead's iPhone; open it, tap **Acknowledge** / **Dispatch medic**. Say: the console comes first, the phone only gets what nobody took, and never a face.
+- **Send the nearest steward**: two staff phones with different posts (*My post* on the phone). On the fall card the button says
+  "Send Ana (21 m)"; press it, only Ana's phone buzzes ("Assigned to you"), she taps **On my way**, the card shows "sent to Ana".
+- **Handover report** (header button, last 1 h): open items, response times per event type, false alarms by reason, who did what. Print preview shows the paper version.
 - **Report a problem**: scan the QR code, send "Someone needs a medic" for Main stage; it appears as "Medical help requested (guest report)" and a second report becomes "2 reports".
 - **Find a friend**: two phones of the same group; Ping, the other phone buzzes and answers "I'm near Beach bar". Say: nobody is tracked, the friend decides, only an area name is shared.
 - Before the demo: start the tunnel, open the new addresses on the phones (the address changes on every tunnel start), delete the staff device afterwards.
