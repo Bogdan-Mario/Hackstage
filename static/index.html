@@ -6,11 +6,11 @@
 <title>Hackstage – Festival Safety Console</title>
 <style>
   :root {
-    --bg:#0b1820; --s1:#10232e; --s2:#16303d; --s3:#1d3b4a; --line:#2a4756;
-    --text:#f3ecdb; --mute:#9fb3bb; --accent:#3cc7b8; --ok:#4fd18f; --warn:#f4c24b; --bad:#ff6b61;
-    --sand:#f3ecdb; --ink:#0b1820;
+    --bg:#e4e8ea; --s1:#ffffff; --s2:#f2f4f5; --s3:#d9dee1; --line:#a9b2b9;
+    --text:#101418; --mute:#4d5964; --accent:#101418; --ok:#0b7a43; --warn:#9a5b00; --bad:#c3162c;
+    --signal:#d93a0b; --amber:#ffb400; --sand:#101418; --ink:#ffffff;
     --display:"Bahnschrift","Roboto Condensed","DIN Alternate","Arial Narrow",system-ui,sans-serif;
-    --r:6px; --shadow:0 2px 0 rgba(0,0,0,.25);
+    --r:0; --shadow:none;
   }
   * { box-sizing:border-box; }
   html,body { height:100%; }
@@ -200,6 +200,92 @@
   .toast.ok { border-left-color:var(--ok); } .toast.bad { border-left-color:var(--bad); } .toast.warn { border-left-color:var(--warn); }
   @keyframes slide { from { transform:translateX(30px); opacity:0; } }
   @media (max-width:1050px) { .live,.two,.steps,.how { grid-template-columns:1fr; } .alerts { max-height:none; } .addform { grid-template-columns:1fr; } }
+
+  /* ===== v3: dispatch board. Flat, square, dense. Light, because the ops tent is outdoors in daylight. ===== */
+  body { font:14px/1.45 "Segoe UI Variable Text","Segoe UI","Helvetica Neue",Arial,sans-serif; }
+  .mono,.facts dd,.when,.chip b { font-variant-numeric:tabular-nums; }
+  .mono { font-family:"Cascadia Mono","SF Mono",Consolas,monospace; }
+  :focus-visible { outline:3px solid var(--amber); outline-offset:1px; box-shadow:0 0 0 5px var(--text); }
+  .top { background:var(--text); color:#fff; border-bottom:0; padding:8px 20px; gap:26px; }
+  .logo { background:#fff; color:var(--text); border-radius:0; }
+  .brand small { color:#b7c0c7; }
+  .stats { gap:18px; }
+  .chip { background:none; border:0; border-left:1px solid #4a5661; border-radius:0; padding:0 0 0 14px; }
+  .chip b { color:#fff; font-size:19px; }
+  .chip span { color:#b7c0c7; }
+  .chip.alertchip { border-left:0; padding:3px 12px; background:#2c353d; }
+  .chip.alertchip.on { background:var(--signal); animation:none; border-color:transparent; }
+  .chip.alertchip.on span { color:#fff; }
+  .conn { color:#b7c0c7; } .dot { border-radius:0; } .dot.ok { box-shadow:none; }
+  details.settings .pop { background:#fff; color:var(--text); border-color:var(--text); box-shadow:none; }
+  .top .btn { background:transparent; color:#fff; border-color:#6b7782; }
+  nav.tabs { background:#fff; border-bottom:2px solid var(--text); padding:0 20px; gap:0; }
+  nav.tabs button { border-bottom:0; padding:12px 18px; color:var(--text); border-right:1px solid var(--s3); }
+  nav.tabs button[aria-selected=true] { background:var(--text); color:#fff; }
+  nav.tabs .badge { background:var(--signal); color:#fff; border-radius:0; }
+  .btn { background:#fff; border:1px solid var(--text); color:var(--text); border-radius:2px; transition:none; }
+  .btn:hover { filter:none; background:var(--s3); }
+  .btn.primary,.btn.ok { background:var(--text); color:#fff; border-color:var(--text); }
+  .btn.primary:hover,.btn.ok:hover { background:#2c353d; }
+  .btn.no { background:#fff; color:var(--text); }
+  .btn.danger { background:#fff; color:var(--bad); border-color:var(--bad); }
+  input[type=text],input[type=password],input[type=number],select { background:#fff; border:1px solid var(--text); border-radius:2px; }
+  .card { background:var(--s1); border:1px solid var(--line); border-top:3px solid var(--text); border-radius:0; }
+  .title { font:700 15px/1.2 var(--display); }
+  .lead { color:var(--text); }
+  .empty { border:2px dashed var(--line); border-radius:0; }
+  .pill { border-radius:0; border:0 !important; font-size:12px; padding:2px 9px; }
+  .pill.missing { background:var(--amber); color:var(--text); }
+  .pill.suspect { background:var(--bad); color:#fff; }
+  .how { background:#fff; border:1px solid var(--text); }
+  .how .n,.steps h3 .n { background:var(--text); color:#fff; border-radius:0; }
+  .live { grid-template-columns:minmax(280px,400px) minmax(0,1fr); gap:20px; }
+  .cams { gap:12px; }
+  .cam { background:#fff; border:1px solid var(--text); border-radius:0; }
+  .cam .bar { background:var(--text); color:#fff; padding:5px 10px; }
+  .cam .bar .btn { background:transparent; color:#fff; border-color:#6b7782; }
+  .cam .bar .mute { color:#b7c0c7; }
+  .legend { border-top:1px solid var(--line); } .sw { border-radius:0; }
+  details.add summary { color:var(--text); text-decoration:underline; }
+  .filters button { border-radius:2px; }
+  .filters button[aria-pressed=true] { background:var(--text); color:#fff; border-color:var(--text); }
+  .alerts { gap:10px; max-height:calc(100vh - 200px); }
+  .alert { background:#fff; border:1px solid var(--line); border-left:8px solid var(--amber); border-radius:0; padding:12px 14px;
+           display:grid; grid-template-columns:250px minmax(0,1fr) 150px; column-gap:18px; row-gap:6px; align-items:start; }
+  .alert.suspect { border-left-color:var(--bad); }
+  .alert .head { grid-column:1/-1; margin-bottom:2px; }
+  .alert .compare { grid-column:1; grid-row:2/7; margin:0; max-width:none; }
+  .alert .meter { grid-column:2; grid-row:2; margin:4px 0 0; }
+  .alert .strength { grid-column:2; grid-row:3; }
+  .alert .idcheck { grid-column:2; grid-row:4; margin-top:0; }
+  .alert > .mono { grid-column:2; grid-row:5; }
+  .alert .actions { grid-column:3; grid-row:2/7; flex-direction:column; align-self:center; margin:0; }
+  .alert.reviewed { display:block; padding:8px 14px; opacity:.8; }
+  .alert.new { animation:newflash 1.2s ease-out 3; }
+  @keyframes newflash { from { outline:3px solid var(--signal); } to { outline:3px solid transparent; } }
+  .compare img,.compare .ph { border-radius:0; border-color:var(--text); }
+  .meter { height:6px; background:var(--s3); border-radius:0; } .meter i { border-radius:0; }
+  .strength { font-size:13px; }
+  .idcheck { background:var(--s2); border:1px solid var(--line); border-radius:0; }
+  .idcheck.differs { background:#fff1cc; border-color:var(--amber); }
+  .pcard img,.pcard .ph,.previews img,.sight img { border-radius:0; }
+  .idcard { background:#fff; border:1px solid var(--text); border-radius:0; }
+  .idcard .band { background:var(--amber); color:var(--text); text-transform:none; letter-spacing:0; font-size:13px; }
+  .idcard .photo,.idcard .ph { border-radius:0; border-color:var(--text); }
+  .tag { text-transform:none; border-radius:0; letter-spacing:0; font-size:11px; white-space:nowrap; }
+  .member .av { border-radius:2px; }
+  .radios label { border-radius:0; border-color:var(--text); }
+  .radios label:has(input:checked) { background:var(--text); color:#fff; border-color:var(--text); }
+  .radios label:has(input:checked) b { color:#fff; }
+  .banner { border-radius:0; } .timeline,.timeline .mk { border-radius:0; } .timeline .mk { background:var(--text); }
+  .sight { border-radius:0; } video.player { border-radius:0; }
+  th { text-transform:none; letter-spacing:0; color:var(--text); font-weight:700; }
+  .evt { border-left:8px solid var(--amber); } .evt.new { border-left-color:var(--bad); }
+  .hcam { border-bottom-color:var(--line); }
+  .dz { border-radius:0; border-color:var(--line); border-left-width:8px; }
+  .dz.uncalibrated { border-left-color:var(--mute); } .dz .big { font-family:"Cascadia Mono","SF Mono",Consolas,monospace; }
+  .toast { background:var(--text); color:#fff; border-radius:0; box-shadow:none; }
+  @media (max-width:1050px) { .alert { display:block; } .alert .actions { flex-direction:row; margin-top:10px; } }
   @media (prefers-reduced-motion:reduce) { * { animation:none !important; } }
 </style>
 </head>
@@ -211,7 +297,7 @@
     <div class="chip" title="Cameras that are currently working"><b id="s-cams">–</b><span>cameras online</span></div>
     <div class="chip" title="People security is looking for"><b id="s-watch">–</b><span>on watchlist</span></div>
     <div class="chip alertchip" id="chip-alerts" title="Possible matches waiting for a person to check them"><b id="s-pending">0</b><span>alerts to check</span></div>
-    <div class="chip" title="Faces are compared in memory and discarded. Only matches are kept."><b id="s-faces">0</b><span>faces checked · <u>0 bystanders stored</u></span></div>
+    <div class="chip" title="Faces are compared in memory and discarded. Only matches are kept."><b id="s-faces">0</b><span>faces checked, <u>0 bystanders stored</u></span></div>
   </div>
   <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-txt">connecting…</span></div>
   <button class="btn small" id="help-btn" type="button">How it works</button>
@@ -516,7 +602,7 @@ $('#alerts').addEventListener('pointermove', () => { lastTouch = Date.now(); });
 $('#alerts').addEventListener('pointerdown', () => { lastTouch = Date.now(); });
 function updateNewBar() {
   const b = $('#newbar'); b.hidden = held.size === 0;
-  b.textContent = `▲ ${held.size} new alert${held.size > 1 ? 's' : ''}: click to show`;
+  b.textContent = `${held.size} new alert${held.size > 1 ? 's' : ''}: click to show`;
 }
 $('#newbar').onclick = () => { held.clear(); updateNewBar(); renderAlerts(); $('#alerts').scrollTop = 0; };
 const touching = () => $('#alerts').matches(':hover') || Date.now() - lastTouch < 3000;
@@ -528,8 +614,8 @@ function idCheck(a) {  // what the camera could (and could not) confirm about th
   const lines = [];
   if (c.hair) {
     const h = c.hair;
-    lines.push(h.status === 'match' ? el('div', { class: 'ok' }, `✓ Hair looks consistent with the ID card (${h.card})`)
-      : h.status === 'differs' ? el('div', { class: 'warn' }, `⚠ Hair differs: card says ${h.card}, camera looks ${h.seen}. Check carefully.`)
+    lines.push(h.status === 'match' ? el('div', { class: 'ok' }, `Hair is consistent with the ID card (${h.card})`)
+      : h.status === 'differs' ? el('div', { class: 'warn' }, `Hair differs: the card says ${h.card}, the camera shows ${h.seen}. Check carefully.`)
       : el('div', { class: 'dim' }, `Hair: not clear in this frame (card says ${h.card})`));
   }
   if (c.height) lines.push(el('div', { class: 'dim' }, `Height ${c.height.card} cm on the card: not measured by the camera`));
@@ -542,19 +628,19 @@ function alertCard(a) {
   ref.onerror = () => ref.replaceWith(el('div', { class: 'ph' }, 'No photo'));
   return el('article', { class: `alert ${a.category}${done ? ' reviewed' : ''}${a._new ? ' new' : ''}` },
     el('div', { class: 'head' }, pill(a.category), el('b', {}, a.name),
-      done ? el('span', { class: 'verdict ' + a.status }, a.status === 'confirmed' ? `✔ Confirmed by ${a.reviewed_by}` : `Dismissed by ${a.reviewed_by}`) : '',
-      el('span', { class: 'when', 'data-ts': a.ts, title: new Date(a.ts * 1000).toLocaleString() }, `${ago(a.ts)} · ${a.camera}`)),
+      done ? el('span', { class: 'verdict ' + a.status }, a.status === 'confirmed' ? `Confirmed by ${a.reviewed_by}` : `Dismissed by ${a.reviewed_by}`) : '',
+      el('span', { class: 'when', 'data-ts': a.ts, title: new Date(a.ts * 1000).toLocaleString() }, `${ago(a.ts)}, ${a.camera}`)),
     el('div', { class: 'compare' },
       el('figure', {}, el('img', { src: `/api/alerts/${enc(a.id)}/snapshot.jpg?${q()}`, alt: 'Seen on camera' }), el('figcaption', {}, 'Seen on camera')),
-      el('div', { class: 'vs' }, '⟷'),
+      el('div', { class: 'vs' }, 'vs'),
       el('figure', {}, ref, el('figcaption', {}, 'On the watchlist'))),
     el('div', { class: 'meter', 'aria-hidden': 'true' }, el('i', { style: `width:${st.pct}%;background:${st.color}` })),
     el('div', { class: 'strength', style: `color:${st.color}` }, `${st.label} (${Math.round(a.score * 100)}%)`),
     idCheck(a),
-    a.case_id ? el('div', { class: 'mute mono' }, `Case ${a.case_id} · ${clock(a.ts)}`) : '',
+    a.case_id ? el('div', { class: 'mute mono' }, `Case ${a.case_id}, ${clock(a.ts)}`) : '',
     el('div', { class: 'actions' },
-      el('button', { class: 'btn ok', type: 'button', onclick: () => review(a, 'confirm') }, '✔ Same person'),
-      el('button', { class: 'btn no', type: 'button', onclick: () => review(a, 'dismiss') }, '✖ Not them')));
+      el('button', { class: 'btn ok', type: 'button', onclick: () => review(a, 'confirm') }, 'Same person'),
+      el('button', { class: 'btn no', type: 'button', onclick: () => review(a, 'dismiss') }, 'Not them')));
 }
 function renderAlerts() {
   const all = [...alertsMap.values()].filter((a) => !held.has(a.id)).sort((x, y) => y.ts - x.ts);
@@ -614,7 +700,7 @@ function connectWS() {
   ws.onmessage = (m) => { try { onNewAlert(JSON.parse(m.data)); } catch {} };
   ws.onclose = () => { $('#conn-dot').className = 'dot bad'; $('#conn-txt').textContent = 'reconnecting…'; setTimeout(connectWS, Math.min(10000, 1000 * ++wsTries)); };
 }
-setInterval(() => $$('.when[data-ts]').forEach((n) => { n.textContent = `${ago(+n.dataset.ts)} · ${n.textContent.split(' · ').slice(1).join(' · ')}`; }), 30000);
+setInterval(() => $$('.when[data-ts]').forEach((n) => { n.textContent = `${ago(+n.dataset.ts)}, ${n.textContent.split(', ').slice(1).join(', ')}`; }), 30000);
 
 /* ---------- cases ---------- */
 async function loadCases() {
