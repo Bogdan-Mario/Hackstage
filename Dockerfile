@@ -29,12 +29,19 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && find /opt/venv -name '__pycache__' -prune -exec rm -rf {} + \
     && python -c "import cv2, onnxruntime, insightface, rtmlib; print('cv2', cv2.__version__, onnxruntime.get_available_providers())"
 
+# ---- Intel GPU runtime, ACCEL=intel only (Debian 13 does not package it; see scripts/fetch_intel_gpu_runtime.py) ----
+FROM ${PYTHON_IMAGE} AS gpu-debs
+ARG ACCEL=cpu
+COPY scripts/fetch_intel_gpu_runtime.py /fetch.py
+RUN mkdir /debs && if [ "$ACCEL" = intel ]; then python /fetch.py /debs; fi
+
 # ---- runtime stage ----
 FROM ${PYTHON_IMAGE}
 ARG ACCEL=cpu
+COPY --from=gpu-debs /debs /tmp/debs
 RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 \
-    && if [ "$ACCEL" = intel ]; then apt-get install -y --no-install-recommends intel-opencl-icd; fi \
-    && rm -rf /var/lib/apt/lists/* \
+    && if [ "$ACCEL" = intel ]; then apt-get install -y --no-install-recommends ocl-icd-libopencl1 libze1 /tmp/debs/*.deb; fi \
+    && rm -rf /var/lib/apt/lists/* /tmp/debs \
     && useradd --uid 10001 --create-home app
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
