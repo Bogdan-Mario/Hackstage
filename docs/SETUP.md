@@ -1,7 +1,55 @@
 # Running Hackstage on another PC
 
-The repo contains code only. The demo data (ChokePoint faces, fall clips) is downloaded on the new PC by one script:
-ChokePoint is non-commercial (CC BY-NC 4.0) and shows real people's faces, so it is never committed or put in an image.
+Start with the checklist below, then pick A (Docker), B (Kubernetes) or C (plain Python). Section C is the one that has been
+run end to end on the team's Windows PC; A and B are written and syntax-checked but have not been run with the security watchers.
+
+## What the full demo needs (checklist)
+
+**Already in the repo after `git clone`** (committed on purpose, about 470 MB): `data/demo_seed.db` (a copy of the demo database),
+`data/video/*` (ChokePoint-derived walking/crowd clips, the fall reel, the tamper demo), `data/falls/*` (GMDCSA-24 clips, MIT),
+`data/chokepoint/{id,gt,watchlist}` (ID cards and the watchlist photos), the demo alert snapshots in `data/snapshots/`, and
+`models/yolox_s_coco.onnx` (object detector, Apache-2.0). ChokePoint is CC BY-NC 4.0 and shows real faces: non-commercial use, give credit.
+
+**Not in the repo, you must install or download:**
+| what | how | needed for |
+|---|---|---|
+| Python **3.11** (not 3.12/3.13: insightface and onnxruntime wheels) | python.org or `uv python install 3.11` | everything |
+| Python packages | `python -m venv .venv` then `.venv/Scripts/pip install -r requirements.txt` | everything |
+| Face model (InsightFace buffalo_l, ~280 MB) | downloads itself on first start into `~/.insightface` | face matching |
+| Pose models (RTMPose-s + YOLOX-tiny, rtmlib) | download themselves on first fall/density run into `~/.cache/rtmlib` | falls, crowd density |
+| ABODA bag clips (no licence file: local testing only, never commit) | `data/bags/aboda/video1.avi` from github.com/kevinlin311tw/ABODA (raw `video1.avi` to `video11.avi`) | the `bag-1` demo camera |
+| UMN crowd-escape video (licence unconfirmed: local only) | `data/panic/Crowd-Activity-All.avi` from the Internet Archive copy of `mha.cs.umn.edu/Movies/Crowd-Activity-All.avi` | the `panic-1` demo camera |
+| Raw ChokePoint frames (2.4 GB, only to rebuild clips) | `python scripts/fetch_demo_data.py` | rebuilding data, not for running |
+
+A demo camera whose video file is missing is skipped silently; the rest still runs.
+
+**Optional GPU (NVIDIA)**: `pip uninstall onnxruntime` then `pip install onnxruntime-gpu==1.22.0 nvidia-cublas-cu12 nvidia-cudnn-cu12 nvidia-cuda-runtime-cu12 nvidia-cuda-nvrtc-cu12 nvidia-cufft-cu12 nvidia-curand-cu12 nvidia-nvjitlink-cu12`
+(install only one of onnxruntime / onnxruntime-gpu, they share a module name). `app/cuda_setup.py` registers the DLL folder; no CUDA toolkit install is needed.
+The models use the GPU by default and fall back to the CPU by themselves; `HS_DEVICE=cpu` forces the CPU. A 1660 Ti with driver 555 works with these wheels.
+
+**Hardware**: six cameras with all watchers is heavy (about 12 CPU cores busy on the dev PC). Close games, Docker Desktop and extra browser tabs, keep ONE dashboard tab open, and
+use fewer cameras on a weaker PC (leave cameras out of `HS_DEMO_EXTRA`, or restrict watchers with `HS_BAG_CAMS`, `HS_TAMPER_CAMS`, `HS_PANIC_CAMS`, `HS_FALL_CAMS`).
+
+**Run the full demo (plain Python, one line each variable; PowerShell: `$env:NAME="value"`)**
+```
+HS_DEMO=1 HS_DB=data/demo_run.db HS_DEMO_WATCHLIST=data/chokepoint/watchlist
+HS_DEMO_VIDEO=data/video/chokepoint_P1E_S1_C1.mp4        # gate-1: faces
+HS_DEMO_VIDEO2=data/video/fall_reel.mp4                   # room-1: falls
+HS_DEMO_VIDEO3=data/video/chokepoint_crowd_P2E_S5_C1.mp4  # door-crowd: density, restricted area, tailgating
+HS_DEMO_EXTRA="bag-1=data/bags/aboda/video1.avi,tamper-1=data/video/tamper_demo.mp4,panic-1=data/panic/Crowd-Activity-All.avi"
+HS_FALLS=1 HS_FALL_CAMS=room-1 HS_FALL_ZONE=demo HS_DENSITY=1
+HS_BAGS=1 HS_BAG_CAMS=bag-1 HS_BAG_UNATTENDED_S=10 HS_INTRUSION=1 HS_TAILGATE=1
+HS_TAMPER=1 HS_TAMPER_CAMS=tamper-1 HS_PANIC=1 HS_PANIC_CAMS=panic-1
+python -m uvicorn app.api:app --port 8765
+python scripts/seed_groups.py                              # friend groups, once the app is up
+```
+Use a **fresh `HS_DB` for each run** (old alerts pile up otherwise). To start from the saved demo state instead, copy `data/demo_seed.db` to your `HS_DB` path
+(Windows only: its snapshot paths use backslashes). Port 8000 may be taken on some PCs; the demo uses 8765.
+`HS_DEMO_VIDEO*` and `HS_DEMO_EXTRA` paths are relative to the repo root. Watcher settings live in `configs/analytics.yaml`; areas in `configs/restricted.yaml`, doors in `configs/doors.yaml`, density zones in `configs/zones.yaml`.
+Tokens (`HS_TOKEN_VIEWER/OPERATOR/ADMIN`) are never stored in files; with none set, everyone is admin (demo only).
+
+**Known gaps (be honest with the judges):** bag detection misses small or overhead bags; panic thresholds were tuned on the UMN clips; intrusion and tailgating have only been tried on ChokePoint doorway footage;
+the density floor size is an assumption; the Docker/Kubernetes files have not been run with the new watchers; there are no stored face-blurred video clips yet, only blurred snapshots.
 
 ## A. Docker (easiest)
 ```

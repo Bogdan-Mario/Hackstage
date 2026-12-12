@@ -9,6 +9,7 @@ import threading
 
 import numpy as np
 
+import app.cuda_setup  # noqa: F401  (registers the pip-installed CUDA DLLs; must precede onnxruntime)
 from app.analytics.fall import Obs
 
 
@@ -50,7 +51,9 @@ class IouTracker:
 class PoseBackend:
     """Detect people and their keypoints in a frame. Models download on first use (see docs/LICENCES.md)."""
 
-    def __init__(self, mode: str = "lightweight", device: str = "cpu", min_person_score: float = 0.3):
+    def __init__(self, mode: str = "lightweight", device: str | None = None, min_person_score: float = 0.3):
+        import os
+        device = device or os.environ.get("HS_DEVICE", "cuda")
         from rtmlib import Body
         self._body = Body(mode=mode, backend="onnxruntime", device=device)
         self.min_person_score = min_person_score
