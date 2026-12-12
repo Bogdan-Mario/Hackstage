@@ -1,26 +1,65 @@
-# Hackstage demo image (CPU). Build it with `sh scripts/build_image.sh` (uses the committed files, data included).
+# syntax=docker/dockerfile:1
+# Hackstage demo image. Build it with `sh scripts/build_image.sh` or `scripts/start.sh docker` (committed files, data included).
 # The demo data (ChokePoint, CC BY-NC 4.0, real faces) is non-commercial: keep this image local, never push it to a public registry.
-FROM python:3.11-slim
+#
+#   ACCEL=cpu    (default) plain onnxruntime, runs anywhere
+#   ACCEL=intel  onnxruntime-openvino + the Intel GPU compute runtime: models run on an Intel iGPU passed in with
+#                --device /dev/dri (see the app-intel service in docker-compose.yml). The NPU's user-space driver is not
+#                packaged for Debian, so in a container the NPU is not used.
+ARG PYTHON_IMAGE=python:3.11-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 libgl1 build-essential g++ \
-    && rm -rf /var/lib/apt/lists/*
+# ---- build stage: compilers and pip live only here ----
+FROM ${PYTHON_IMAGE} AS build
+ARG ACCEL=cpu
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential g++ && rm -rf /var/lib/apt/lists/*
+RUN python -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY requirements.txt requirements-intel.txt ./
+# 1. onnxruntime and onnxruntime-openvino ship the same module: keep exactly one.
+# 2. rtmlib and insightface pull in opencv-python and opencv-contrib-python next to the headless build: three copies of
+#    the same cv2 module (~250 MB). Keep only the headless one (no GUI in a container).
+# 3. Tests are not part of the image.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements.txt \
+    && if [ "$ACCEL" = intel ]; then pip uninstall -y onnxruntime && pip install --force-reinstall -r requirements-intel.txt; fi \
+    && CV=$(pip show opencv-python-headless | sed -n 's/^Version: //p') \
+    && pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless \
+    && pip install --no-deps "opencv-python-headless==$CV" \
+    && pip uninstall -y pytest iniconfig pluggy \
+    && find /opt/venv -name '__pycache__' -prune -exec rm -rf {} + \
+    && python -c "import cv2, onnxruntime, insightface, rtmlib; print('cv2', cv2.__version__, onnxruntime.get_available_providers())"
+
+# ---- Intel GPU runtime, ACCEL=intel only (Debian 13 does not package it; see scripts/fetch_intel_gpu_runtime.py) ----
+FROM ${PYTHON_IMAGE} AS gpu-debs
+ARG ACCEL=cpu
+COPY scripts/fetch_intel_gpu_runtime.py /fetch.py
+RUN mkdir /debs && if [ "$ACCEL" = intel ]; then python /fetch.py /debs; fi
+
+# ---- runtime stage ----
+FROM ${PYTHON_IMAGE}
+ARG ACCEL=cpu
+COPY --from=gpu-debs /debs /tmp/debs
+RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 \
+    && if [ "$ACCEL" = intel ]; then apt-get install -y --no-install-recommends ocl-icd-libopencl1 libze1 /tmp/debs/*.deb; fi \
+    && rm -rf /var/lib/apt/lists/* /tmp/debs \
+    && useradd --uid 10001 --create-home app
+COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app app
-COPY static static
-COPY configs configs
-COPY scripts scripts
+# big and rarely changing first, code last: a code change rebuilds only the last small layers
 COPY models models
 # the demo data goes to a read-only seed folder; scripts/docker_seed.py copies it into the data volume on first start
 COPY data /opt/seed/data
+COPY configs configs
+COPY scripts scripts
+COPY static static
+COPY app app
 
-# run as a normal user: model downloads (face and pose) go to its home, which is a volume in compose and Kubernetes
-RUN useradd --uid 10001 --create-home app && mkdir -p /app/data /home/app/.insightface /home/app/.cache \
-    && chown -R app /app /home/app && chmod +x scripts/docker_entrypoint.sh
+# model downloads (face and pose) and the compiled-model cache go to the app user's home, which is a volume
+RUN mkdir -p /app/data /home/app/.insightface /home/app/.cache && chown -R app /app/data /home/app && chmod +x scripts/docker_entrypoint.sh
 USER 10001
-ENV HOME=/home/app PYTHONUTF8=1 HS_DEVICE=cpu \
+ENV PATH=/opt/venv/bin:$PATH HOME=/home/app PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2 HS_DEVICE=auto \
     HS_DEMO=1 HS_DB=/app/data/demo.db \
     HS_DEMO_WATCHLIST=data/chokepoint/watchlist \
     HS_DEMO_VIDEO=data/video/chokepoint_P1E_S1_C1.mp4 \

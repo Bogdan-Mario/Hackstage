@@ -1,4 +1,3 @@
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,7 +10,7 @@ from app.db import Database
 from app.matcher import Category, Person
 from app.service import Hub
 
-REF = next(Path("data/demo/watchlist/missing").glob("*/0.jpg"), None)  # demo photos, built locally
+from tests.conftest import FACE_PHOTO as REF
 BBOX = (100, 100, 200, 200)  # a 100 px face box inside a 400x400 frame
 
 
@@ -84,11 +83,8 @@ def test_db_roundtrip_attrs_and_migration(tmp_path):
 
 
 @pytest.fixture(scope="module")
-def engine():
-    if REF is None:
-        pytest.skip('needs data/demo (built from LFW, see README "Run"); not in the repo, so CI skips it')
-    from app.engine import FaceEngine
-    return FaceEngine()
+def engine(face_engine):
+    return face_engine
 
 
 @pytest.fixture()

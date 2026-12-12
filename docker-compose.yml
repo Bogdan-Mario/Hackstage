@@ -1,22 +1,67 @@
-# One-command demo on any PC with Docker (CPU):
-#   sh scripts/build_image.sh                 # builds hackstage:demo from the committed files (data included), ~1.5 GB
-#   docker compose up -d                      # then open http://localhost:8765  (first start downloads the face model, ~280 MB)
-#   docker compose run --rm seed-groups       # once the app is up: friend groups for the demo
-# Reset everything: docker compose down -v
+# One-command demo with Docker or Podman. Easiest: scripts/start.sh docker   (add --intel for an Intel iGPU)
+# By hand:
+#   sh scripts/build_image.sh                 # builds hackstage:demo from the committed files (data included)
+#   docker compose up -d app                  # then open http://localhost:8765 (first start downloads the face model, ~280 MB)
+#   docker compose run --rm seed-groups       # once the app is healthy: friend groups for the demo
+# Intel iGPU instead of the CPU (needs /dev/dri):
+#   docker build --build-arg ACCEL=intel -t hackstage:intel .  &&  RENDER_GID=$(stat -c %g /dev/dri/renderD128) docker compose --profile intel up -d app-intel
+# Reset everything: docker compose --profile intel down -v
+#
+# Settings: HS_PORT (default 8765), HS_MEM_LIMIT (default 4g), RENDER_GID (group of /dev/dri/renderD128, for app-intel).
+
+x-app: &app
+  image: hackstage:demo
+  build:
+    context: .
+    args: { ACCEL: cpu }
+  ports: ["${HS_PORT:-8765}:8765"]
+  volumes:
+    - data:/app/data                   # database, alert snapshots (seeded from the image on first start)
+    - models:/home/app/.insightface    # face model, downloaded on first start
+    - cache:/home/app/.cache           # pose models, fixed-shape face models, compiled-model cache
+  tmpfs: [/tmp]
+  read_only: true                      # everything the app writes goes to the volumes above or /tmp
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true                           # forwards stop signals and reaps child processes
+  stop_grace_period: 15s
+  mem_limit: ${HS_MEM_LIMIT:-4g}       # the full demo uses ~1 GB; face searches need more for a while
+  restart: unless-stopped
+  healthcheck:                         # here too, not only in the image: Podman ignores the image's HEALTHCHECK
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8765/api/health', timeout=4)"]
+    interval: 15s
+    timeout: 5s
+    retries: 3
+    start_period: 300s                 # first start downloads ~300 MB of models
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
 services:
   app:
-    image: hackstage:demo
-    ports: ["${HS_PORT:-8765}:8765"]   # scripts/start.sh docker --port N sets HS_PORT
-    volumes:
-      - data:/app/data                   # database, alert snapshots (seeded from the image on first start)
-      - models:/home/app/.insightface    # face model, downloaded on first start
-      - cache:/home/app/.cache           # pose model (rtmlib)
-    restart: unless-stopped
-  seed-groups:
+    <<: *app
+
+  app-intel:                           # the same app on an Intel iGPU (OpenVINO); run it instead of `app`, not next to it
+    <<: *app
+    image: hackstage:intel
+    build:
+      context: .
+      args: { ACCEL: intel }
+    profiles: ["intel"]
+    devices: ["/dev/dri:/dev/dri"]
+    group_add: ["${RENDER_GID:-video}"]
+    networks:
+      default:
+        aliases: [app]                 # seed-groups finds it under the same name
+
+  seed-groups:                         # one-off: run it once the app is healthy (scripts/start.sh docker does)
     image: hackstage:demo
     profiles: ["setup"]
     entrypoint: ["python", "scripts/seed_groups.py", "http://app:8765", "/opt/seed/data/chokepoint/id"]
-    depends_on: [app]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
 volumes:
   data:
   models:

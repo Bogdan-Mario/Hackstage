@@ -1,6 +1,4 @@
-import io
 import time
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -13,15 +11,12 @@ from app.matcher import Category, Confidence, Match
 from app.pipeline import Alert
 from app.service import Hub
 
-REF = next(Path("data/demo/watchlist/missing").glob("*/0.jpg"), None)  # demo photos, built locally
+from tests.conftest import FACE_PHOTO as REF, GATE_VIDEO
 
 
 @pytest.fixture(scope="module")
-def engine():
-    if REF is None:
-        pytest.skip('needs data/demo (built from LFW, see README "Run"); not in the repo, so CI skips it')
-    from app.engine import FaceEngine
-    return FaceEngine()
+def engine(face_engine):
+    return face_engine
 
 
 @pytest.fixture()
@@ -86,7 +81,7 @@ def test_camera_source_validation(client):
     for bad in ("C:/Windows/System32/config/SAM", "../../etc/passwd", "file:///etc/passwd", "99", ""):
         assert client.post("/api/cameras", json={"id": "c", "source": bad}).status_code == 422, bad
     assert api.valid_source("rtsp://10.0.0.5/stream") and api.valid_source("0")
-    assert api.valid_source("data/video/synthetic_gate.mp4")
+    assert api.valid_source(str(GATE_VIDEO))
 
 
 def _wait_job(client, job, timeout=90):
@@ -103,16 +98,16 @@ def test_video_name_validation(client):
     for bad in ("../app/api.py", "a/b.mp4", "x.txt", "_hidden.mp4", "missing.mp4"):
         r = client.get(f"/api/videos/{bad}/file")
         assert r.status_code in (404, 422), bad
-    assert "synthetic_gate.mp4" in [v["name"] for v in client.get("/api/videos").json()]
+    assert GATE_VIDEO.name in [v["name"] for v in client.get("/api/videos").json()]
 
 
 def test_search_rejects_bad_input(client):
-    ref = Path("data/demo/watchlist/missing/MISSING-03/0.jpg")
+    ref = REF
     f = [("files", ("p.jpg", ref.read_bytes(), "image/jpeg"))]
     assert client.post("/api/search", data={"video": "../x.mp4"}, files=f).status_code == 422
-    assert client.post("/api/search", data={"video": "synthetic_gate.mp4", "threshold": "0.01"}, files=f).status_code == 422
+    assert client.post("/api/search", data={"video": GATE_VIDEO.name, "threshold": "0.01"}, files=f).status_code == 422
     blank = cv2.imencode(".jpg", np.full((300, 300, 3), 120, np.uint8))[1].tobytes()
-    assert client.post("/api/search", data={"video": "synthetic_gate.mp4"},
+    assert client.post("/api/search", data={"video": GATE_VIDEO.name},
                        files=[("files", ("b.jpg", blank, "image/jpeg"))]).status_code == 422
     assert client.get("/api/search/nope").status_code == 404
 
