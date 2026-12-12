@@ -75,13 +75,34 @@ async def lifespan(app: FastAPI):
             await asyncio.sleep(3600)
             hub.purge_expired()
 
+    phone = None
+    if os.environ.get("HS_PHONE_ALERTS") == "1":      # opt-in: staff phone pushes (policy in configs/analytics.yaml)
+        from app.analytics.phone import PhoneAlerts
+        phone = PhoneAlerts(hub, ANALYTICS["phone_alerts"])
+        phone.start()
     task = asyncio.create_task(janitor())
     yield
     task.cancel()
+    if phone:
+        phone.stop_event.set()
     hub.shutdown()
 
 
 app = FastAPI(title="Hackstage", lifespan=lifespan)
+
+# Requests that arrive through a tunnel (Cloudflare adds these headers) may only reach a staff phone page and its push
+# endpoints. The console, cameras, watchlist and everything else answer "not found" from outside; local and LAN use is unchanged.
+_TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray", "x-forwarded-for")
+_PUBLIC_PREFIXES = ("/s/", "/api/s/", "/sw.js")
+
+
+@app.middleware("http")
+async def tunnel_guard(request: Request, call_next):
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    via_tunnel = any(h in request.headers for h in _TUNNEL_HEADERS) or host.endswith(".trycloudflare.com")
+    if via_tunnel and not request.url.path.startswith(_PUBLIC_PREFIXES):
+        return Response("not found", status_code=404)
+    return await call_next(request)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
@@ -428,6 +449,65 @@ async def phone_subscribe(token: str, request: Request, hub: Hub = Depends(get_h
     if not isinstance(sub, dict) or not str(sub.get("endpoint", "")).startswith("https://"):
         raise HTTPException(422, "not a push subscription")
     if not hub.db.set_push_sub(token, json.dumps(sub)):
+        raise HTTPException(404, "unknown link")
+    return {"ok": True}
+
+
+# ---- staff phones: one private link per device (the token is the credential), push alerts per the policy in phone.py ----
+class StaffDeviceIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+@app.post("/api/staff-devices", status_code=201)
+def add_staff_device(body: StaffDeviceIn, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    did, token = secrets.token_hex(4), secrets.token_urlsafe(16)
+    hub.db.add_staff_device(did, body.name.strip(), token)
+    hub.db.audit(actor, "staff_device_added", f"{did} {body.name.strip()}")
+    return {"id": did, "name": body.name.strip(), "path": f"/s/{token}"}
+
+
+@app.get("/api/staff-devices")
+def list_staff_devices(hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    return [{"id": d["id"], "name": d["name"], "subscribed": bool(d["push_sub"])} for d in hub.db.staff_devices()]
+
+
+@app.delete("/api/staff-devices/{did}", status_code=204)
+def delete_staff_device(did: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    hub.db.delete_staff_device(did)
+    hub.db.audit(actor, "staff_device_removed", did)
+
+
+@app.post("/api/staff-devices/{did}/test")
+def test_staff_device(did: str, hub: Hub = Depends(get_hub), actor: str = Depends(need("configure"))):
+    from app.notify import _webpush
+    d = next((x for x in hub.db.staff_devices() if x["id"] == did), None)
+    if not d or not d["push_sub"]:
+        raise HTTPException(404, "no such device, or it has not allowed alerts yet")
+    status = _webpush(d["push_sub"], "Test alert", "Hackstage can reach this phone.", url=f"/s/{d['token']}", tag="test")
+    hub.db.add_phone_alert(d["id"], None, "Test alert", "Hackstage can reach this phone.", status)
+    return {"status": status}
+
+
+@app.get("/s/{token}")
+def staff_page(token: str):
+    return FileResponse(ROOT / "static/staff.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/s/{token}")
+def staff_feed(token: str, hub: Hub = Depends(get_hub)):
+    d = hub.db.staff_by_token(token)
+    if not d:
+        raise HTTPException(404, "unknown link")
+    return {"name": d["name"], "push": bool(d["push_sub"]), "push_key": os.environ.get("HS_VAPID_PUBLIC_KEY", ""),
+            "alerts": hub.db.list_phone_alerts(d["id"], 30)}
+
+
+@app.post("/api/s/{token}/subscribe")
+async def staff_subscribe(token: str, request: Request, hub: Hub = Depends(get_hub)):
+    sub = await request.json()
+    if not isinstance(sub, dict) or not str(sub.get("endpoint", "")).startswith("https://"):
+        raise HTTPException(422, "not a push subscription")
+    if not hub.db.set_staff_sub(token, json.dumps(sub)):
         raise HTTPException(404, "unknown link")
     return {"ok": True}
 

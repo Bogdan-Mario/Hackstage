@@ -31,7 +31,7 @@ def compose(missing_name: str, camera: str, ts: float) -> tuple[str, str]:
     return title, body
 
 
-def _webpush(sub_json: str, title: str, body: str) -> str:
+def _webpush(sub_json: str, title: str, body: str, url: str | None = None, tag: str | None = None) -> str:
     """'sent', 'failed' or 'unconfigured'. Never raises: a broken push must not block the inbox message."""
     key = os.environ.get("HS_VAPID_PRIVATE_KEY")
     if not key:
@@ -41,7 +41,7 @@ def _webpush(sub_json: str, title: str, body: str) -> str:
     except ImportError:
         return "unconfigured"
     try:
-        webpush(json.loads(sub_json), json.dumps({"title": title, "body": body}), vapid_private_key=key,
+        webpush(json.loads(sub_json), json.dumps({"title": title, "body": body, "url": url, "tag": tag}), vapid_private_key=key,
                 vapid_claims={"sub": os.environ.get("HS_VAPID_SUBJECT", "mailto:security@example.org")})
         return "sent"
     except Exception:  # expired subscription, offline, bad key
