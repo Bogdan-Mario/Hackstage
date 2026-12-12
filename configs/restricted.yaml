@@ -1,0 +1,8 @@
+# Restricted areas per camera for the intrusion watcher. Points are fractions of the frame (x, y in 0..1).
+# hours (optional, 'HH:MM-HH:MM', may wrap midnight): the area is only restricted in that window; leave it out for always.
+# The system has no identity: it cannot tell staff from an intruder, so it asks a human to look.
+cameras:
+  door-crowd:               # DEMO area: the right side of the doorway pretended to be a staff-only corridor (the left is a glass door: reflections fool the detector)
+    areas:
+      - name: staff-only corridor
+        polygon: [[0.68, 0.42], [1.0, 0.42], [1.0, 1.0], [0.68, 1.0]]

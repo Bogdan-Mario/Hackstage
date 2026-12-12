@@ -45,6 +45,10 @@ class CameraWorker(threading.Thread):
         self.reconnects = 0        # how many times a dropped live stream was re-opened
         self.latency_ms = 0.0      # time spent analysing the last analysed frame
         self._raw: tuple = (None, 0)   # latest undrawn frame and a counter, for the fall watcher
+        # HS_FACE_CAMS="gate-1,door-crowd": only these cameras run face matching (empty = all). Cameras that exist for
+        # falls, bags, tampering or panic have no use for it, and face analysis is the heaviest thing the app does.
+        face_cams = [c for c in os.environ.get("HS_FACE_CAMS", "").split(",") if c]
+        self.faces_on = not face_cams or cam_id in face_cams
 
     def raw_frame(self):
         return self._raw
@@ -84,11 +88,15 @@ class CameraWorker(threading.Thread):
                     break
                 continue
             self.last_frame_ts = time.time()
-            self._raw = (frame.copy() if self.cam_id in self.hub.fall_workers or self.cam_id in self.hub.density_workers else None, self._raw[1] + 1)
-            if i % self.stride == 0:
+            self._raw = (frame.copy() if self.cam_id in self.hub.fall_workers or self.cam_id in self.hub.density_workers or self.cam_id in self.hub.bag_workers else None, self._raw[1] + 1)
+            if self.faces_on and i % self.stride == 0 and self.hub.engine_lock.acquire(blocking=False):
+                # Never wait for the shared face engine: if another camera is using it, skip this frame so the video
+                # keeps moving (the face check simply runs a little less often on a busy machine).
                 t_a = time.time()
-                with self.hub.engine_lock:
+                try:
                     faces = self.hub.engine.analyze(frame)
+                finally:
+                    self.hub.engine_lock.release()
                 self.hub.faces_checked += len(faces)
                 dets = self.pipeline.process(frame, faces, i / src_fps)
                 self.latency_ms = (time.time() - t_a) * 1000
@@ -122,6 +130,8 @@ class Hub:
         self.falls_on = os.environ.get("HS_FALLS") == "1"   # opt-in fall watcher (needs the pose model)
         self.fall_workers: dict = {}
         self.density_workers: dict = {}
+        self.bag_workers: dict = {}     # opt-in unattended-bag watchers (HS_BAGS=1)
+        self._objects = None
         self.density: dict = {}   # (camera, zone) -> latest reading
         self._pose = None
         self.faces_checked = 0  # counter only: faces are compared in memory and then discarded
@@ -184,6 +194,43 @@ class Hub:
                 dw = DensityWorker(w, self, self._pose)
                 self.density_workers[cam_id] = dw
                 dw.start()
+        bag_cams = [c for c in os.environ.get("HS_BAG_CAMS", "").split(",") if c]    # empty = every camera
+        watchers = []
+        if os.environ.get("HS_BAGS") == "1" and (not bag_cams or cam_id in bag_cams):
+            from app.analytics.bags import BagWatch
+            from app.analytics.config import load_config as _lc
+            override = os.environ.get("HS_BAG_UNATTENDED_S")      # a shorter time is for short demo clips only
+            watchers.append(BagWatch(_lc(), cam_id, float(override) if override else None))
+        if os.environ.get("HS_INTRUSION") == "1":                  # only cameras that have areas in restricted.yaml
+            from app.analytics.config import load_config as _lc
+            from app.analytics.intrusion import IntrusionWatch
+            from app.analytics.zones import load_restricted
+            areas = load_restricted().get(cam_id)
+            if areas:
+                watchers.append(IntrusionWatch(_lc(), cam_id, areas))
+        tamper_cams = [c for c in os.environ.get("HS_TAMPER_CAMS", "").split(",") if c]
+        if os.environ.get("HS_TAMPER") == "1" and (not tamper_cams or cam_id in tamper_cams):
+            from app.analytics.config import load_config as _lc
+            from app.analytics.tamper import TamperWatch
+            watchers.append(TamperWatch(_lc(), cam_id))
+        if os.environ.get("HS_TAILGATE") == "1":                   # only cameras that have doors in doors.yaml
+            from app.analytics.config import load_config as _lc
+            from app.analytics.tailgate import TailgateWatch
+            from app.analytics.zones import load_doors
+            for door in load_doors().get(cam_id, []):
+                watchers.append(TailgateWatch(_lc(), cam_id, door))
+        panic_cams = [c for c in os.environ.get("HS_PANIC_CAMS", "").split(",") if c]
+        if os.environ.get("HS_PANIC") == "1" and (not panic_cams or cam_id in panic_cams):
+            from app.analytics.config import load_config as _lc
+            from app.analytics.panic import PanicWatch
+            watchers.append(PanicWatch(_lc(), cam_id))
+        if watchers:
+            from app.analytics.objects import ObjectBackend
+            from app.analytics.worker import SceneWorker
+            self._objects = self._objects or (ObjectBackend() if any(w.needs_detection for w in watchers) else None)   # one detector for all cameras
+            bw = SceneWorker(w, self, self._objects, watchers)
+            self.bag_workers[cam_id] = bw
+            bw.start()
         return w
 
     def remove_camera(self, cam_id: str) -> bool:
@@ -191,6 +238,9 @@ class Hub:
         fw = self.fall_workers.pop(cam_id, None)
         if fw:
             fw.stop_event.set()
+        bw = self.bag_workers.pop(cam_id, None)
+        if bw:
+            bw.stop_event.set()
         dw = self.density_workers.pop(cam_id, None)
         if dw:
             dw.stop_event.set()

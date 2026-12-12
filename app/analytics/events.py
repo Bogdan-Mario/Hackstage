@@ -20,7 +20,25 @@ _ALLOWED = {"new": {"acknowledge", "dispatch", "false_alarm", "resolve"},
             "acknowledged": {"dispatch", "false_alarm", "resolve"},
             "dispatched": {"resolve", "false_alarm"}}
 FALSE_ALARM_REASONS = ("sitting_group", "crowd_surfing", "dancing", "kneeling", "picking_up", "photographer",
-                       "asleep", "lighting_or_glare", "other")
+                       "asleep", "lighting_or_glare", "authorised_person", "owner_nearby", "camera_work",
+                       "planned_or_drill", "other")
+
+# What the operator sees for each event type: a plain title, the one-line meaning, and what dispatching sends.
+META = {
+    "person_down_still": ("Person down and not moving", "Someone has been lying still.", "Dispatch medic"),
+    "possible_fall": ("Possible fall", "Someone may have fallen.", "Dispatch medic"),
+    "unattended_bag": ("Bag left alone", "A bag has not moved and nobody is near it. Look before anyone touches it.", "Send security"),
+    "restricted_area_entry": ("Person in a restricted area", "Someone is inside an area marked as off limits. The system cannot tell whether they are allowed.", "Send security"),
+    "camera_tamper": ("Camera covered, blurred or moved", "A camera has stopped showing what it normally shows.", "Send security to the camera"),
+    "tailgating_suspected": ("Possible tailgating at a door", "More people came through a controlled door than passes were accepted.", "Send security to the door"),
+    "crowd_panic": ("Crowd suddenly running", "Many people started moving much faster than normal here.", "Send security"),
+}
+
+
+def decorate(row: dict) -> dict:
+    """Add title, meaning and dispatch button text to an event row for the UI."""
+    title, meaning, button = META.get(row["type"], (row["type"], "", "Dispatch"))
+    return {**row, "title": title, "meaning": meaning, "dispatch_label": button}
 
 
 class EventError(Exception):
@@ -47,7 +65,9 @@ def ingest(db, cfg: dict, ev: dict) -> dict | None:
         target = db.get_event(ev["clears"])
         if not target or target["status"] not in OPEN:
             return None
-        why = f"person {ev.get('reason', 'got up')}"
+        why = ev.get("reason", "got up")
+        if target["type"] in ("person_down_still", "possible_fall"):
+            why = f"person {why}"
         if target["status"] == "new":
             return db.update_event(target["id"], status="auto_cleared", note=why, handled_by="system",
                                    handled_ts=ev["ts_alert"])
@@ -63,6 +83,15 @@ def ingest(db, cfg: dict, ev: dict) -> dict | None:
            "duration_s": ev.get("duration_s"), "confidence": ev.get("confidence"), "track_id": ev["track_id"],
            "bbox": ev.get("bbox"), "snapshot": ev.get("snapshot"), "clip": ev.get("clip")}
     db.save_event(row)
+    note = ev.get("note")
+    if not note and ev.get("kind"):
+        note = f"The camera looks {ev['kind']}."
+    if not note and ev.get("object"):
+        note = f"Detected as a {ev['object']}."
+    if not note and ev.get("speed_ratio"):
+        note = f"Movement is {ev['speed_ratio']}x faster than normal here."
+    if note:
+        db.update_event(row["id"], note=note)
     return db.get_event(row["id"])
 
 
@@ -97,10 +126,14 @@ def to_spec(row: dict) -> dict:
 
 def dispatch_payload(row: dict, operator: str) -> dict:
     """What leaves the building on dispatch: text and ids only, no image and nothing about who the person is."""
-    what = {"person_down_still": "Person down and not moving", "possible_fall": "Possible fall"}.get(row["type"], row["type"])
+    what = META.get(row["type"], (row["type"],))[0]
+    ask = {"unattended_bag": "Please send security to check it. Do not touch it.",
+           "restricted_area_entry": "Please send security to check.", "camera_tamper": "Please send security to check the camera.",
+           "crowd_panic": "Please send security to check.",
+           "tailgating_suspected": "Please send security to the door."}.get(row["type"], "Please send a medic.")
     return {"event_id": row["id"], "type": row["type"], "camera_id": row["camera_id"], "zone": row["zone"],
             "ts_alert": _iso(row["ts_alert"]), "confidence": row["confidence"], "dispatched_by": operator,
-            "message": f"{what} in {row['zone'] or row['camera_id']} ({row['camera_id']}). Please send a medic."}
+            "message": f"{what} in {row['zone'] or row['camera_id']} ({row['camera_id']}). {ask}"}
 
 
 def post_webhook(url: str, payload: dict, timeout: float = 3.0) -> str:

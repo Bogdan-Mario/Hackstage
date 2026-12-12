@@ -1,0 +1,152 @@
+[
+ {
+  "name": "ID0003",
+  "category": "missing",
+  "start": 8.43,
+  "dur": 0.73
+ },
+ {
+  "name": "ID0005",
+  "category": "bystander",
+  "start": 12.43,
+  "dur": 0.53
+ },
+ {
+  "name": "ID0013",
+  "category": "suspect",
+  "start": 15.0,
+  "dur": 0.87
+ },
+ {
+  "name": "ID0015",
+  "category": "bystander",
+  "start": 18.47,
+  "dur": 0.7
+ },
+ {
+  "name": "ID0016",
+  "category": "bystander",
+  "start": 20.87,
+  "dur": 0.6
+ },
+ {
+  "name": "ID0017",
+  "category": "missing",
+  "start": 23.6,
+  "dur": 0.73
+ },
+ {
+  "name": "ID0019",
+  "category": "bystander",
+  "start": 26.23,
+  "dur": 0.43
+ },
+ {
+  "name": "ID0021",
+  "category": "missing",
+  "start": 29.0,
+  "dur": 0.53
+ },
+ {
+  "name": "ID0024",
+  "category": "bystander",
+  "start": 31.9,
+  "dur": 0.5
+ },
+ {
+  "name": "ID0025",
+  "category": "bystander",
+  "start": 35.0,
+  "dur": 1.0
+ },
+ {
+  "name": "ID0022",
+  "category": "suspect",
+  "start": 38.4,
+  "dur": 0.5
+ },
+ {
+  "name": "ID0023",
+  "category": "bystander",
+  "start": 40.87,
+  "dur": 0.27
+ },
+ {
+  "name": "ID0018",
+  "category": "suspect",
+  "start": 43.0,
+  "dur": 0.63
+ },
+ {
+  "name": "ID0001",
+  "category": "bystander",
+  "start": 46.27,
+  "dur": 0.5
+ },
+ {
+  "name": "ID0012",
+  "category": "bystander",
+  "start": 48.73,
+  "dur": 0.83
+ },
+ {
+  "name": "ID0010",
+  "category": "suspect",
+  "start": 51.3,
+  "dur": 0.63
+ },
+ {
+  "name": "ID0006",
+  "category": "bystander",
+  "start": 54.67,
+  "dur": 0.57
+ },
+ {
+  "name": "ID0009",
+  "category": "missing",
+  "start": 57.3,
+  "dur": 0.47
+ },
+ {
+  "name": "ID0026",
+  "category": "bystander",
+  "start": 59.37,
+  "dur": 0.67
+ },
+ {
+  "name": "ID0027",
+  "category": "bystander",
+  "start": 61.6,
+  "dur": 0.93
+ },
+ {
+  "name": "ID0007",
+  "category": "suspect",
+  "start": 64.3,
+  "dur": 0.43
+ },
+ {
+  "name": "ID0020",
+  "category": "bystander",
+  "start": 67.13,
+  "dur": 0.63
+ },
+ {
+  "name": "ID0011",
+  "category": "missing",
+  "start": 70.17,
+  "dur": 0.47
+ },
+ {
+  "name": "ID0014",
+  "category": "bystander",
+  "start": 72.6,
+  "dur": 0.4
+ },
+ {
+  "name": "ID0004",
+  "category": "bystander",
+  "start": 75.2,
+  "dur": 0.53
+ }
+]

@@ -1003,8 +1003,18 @@ function previews(input, box) {
 
 /* ---------- tabs ---------- */
 let view = 'live';
+/* Browsers allow only 6 connections per site and every live camera keeps one open, so with 6 cameras no other page could load.
+   Streams therefore run only while the Live monitor tab is showing. */
+function syncStreams() {
+  for (const im of $$('.cam img')) {
+    const src = im.getAttribute('src');
+    if (view === 'live' && !src && im.dataset.src) im.setAttribute('src', im.dataset.src);
+    if (view !== 'live' && src) { im.dataset.src = src; im.removeAttribute('src'); }
+  }
+}
 function show(v) {
   view = v;
+  syncStreams();
   for (const b of $$('nav.tabs button')) b.setAttribute('aria-selected', String(b.dataset.view === v));
   for (const s of $$('.view')) s.classList.toggle('on', s.id === 'view-' + v);
   ({ cases: loadCases, find: loadVideos, watch: loadPersons, groups: loadGroups, safety: loadSafety, log: loadAudit })[v]?.();
@@ -1048,7 +1058,7 @@ async function loadCameras() {
       twoStep(rm, 'Remove', async () => { try { await api('/api/cameras/' + enc(c.id), { method: 'DELETE' }); toast(`Camera ${c.id} removed`, 'ok'); loadCameras(); loadStats(); } catch (e) { toast(e.message, 'bad'); } });
       const root = el('div', { class: 'cam' },
         el('div', { class: 'bar' }, dot, el('b', {}, c.id), meta, rm),
-        el('img', { src: `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` }),
+        el('img', { 'data-src': `/stream/${enc(c.id)}.mjpg?${q()}`, alt: `Live video from ${c.id}` }),
         el('div', { class: 'legend' },
           el('span', {}, el('i', { class: 'sw', style: 'background:#3a9a72' }), 'Face seen, not on watchlist (not saved)'),
           el('span', {}, el('i', { class: 'sw', style: 'background:#c28d2c' }), 'Missing person match'),
@@ -1059,6 +1069,7 @@ async function loadCameras() {
     t.meta.textContent = c.status === 'running' ? `${c.fps || '…'} fps` : c.status;
   }
   if (!cams.length) camsBox.append(el('div', { class: 'empty' }, el('b', {}, 'No cameras active'), 'Open “+ Add a camera source” above and click “Use demo gate video”.'));
+  syncStreams();
 }
 $('#addcam').onsubmit = async (ev) => {
   ev.preventDefault(); const f = new FormData(ev.target);

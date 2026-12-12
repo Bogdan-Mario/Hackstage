@@ -46,6 +46,66 @@ density:
   hysteresis_per_m2: 0.3        # a status drops back only after density falls this far below its threshold
   trend_window_s: 60
 
+# Unattended bags: a bag that has not moved and has nobody near it for unattended_s raises a question for a human.
+bags:
+  unattended_s: 30               # PETS/i-LIDS style rule: still and alone for 30 s (use a shorter value only for short demo clips)
+  min_score: 0.30                # detector confidence needed to treat a box as a bag
+  still_ratio: 0.5               # moved more than this x the bag's size = it is being carried, start over
+  attended_radius_heights: 1.5   # a person within this many body-heights of the bag counts as being with it
+  attend_grace_s: 5.0            # a person must stay near this long to count as being with the bag (walking past does not)
+  near_gap_s: 1.0                # a visit survives a gap this long in detections
+  return_s: 2.0                  # after an alert, an owner near the bag this long closes it
+  lost_s: 4.0                    # a bag unseen this long is gone (picked up, or hidden)
+  analysis_fps: 3                # bags are slow: 3 frames a second is plenty
+
+# Restricted areas: a person whose feet stay inside a drawn polygon raises a question for a human.
+intrusion:
+  dwell_s: 1.0                   # inside this long before alerting (ignores a clipped corner)
+  leave_s: 2.0                   # outside this long closes the alert if nobody acted yet
+  min_score: 0.45                # person detector confidence
+  lost_s: 2.0                    # a person unseen this long has left the camera view
+  analysis_fps: 4
+
+# Camera tamper: covered, defocused or moved. Each state must hold for confirm_s before it alerts.
+tamper:
+  analysis_fps: 2
+  confirm_s: 4.0
+  recover_s: 3.0
+  candidate_gap_s: 1.5           # a suspected state survives normal-looking frames for this long (feature counts flicker)
+  baseline_alpha: 0.02           # how slowly the "normal" picture is updated (frozen while a tamper is suspected)
+  ref_refresh_s: 30.0            # how often the reference view for the moved-check is refreshed
+  covered_lap_ratio: 0.10        # edge energy fell below this share of normal ...
+  covered_std_ratio: 0.35        # ... and the picture is flat (contrast below this share of normal) ...
+  covered_dark_ratio: 0.40       # ... or dark (brightness below this share of normal)
+  defocused_rel_ratio: 0.40      # sharpness per unit contrast fell below this share of normal
+  moved_shift_ratio: 0.06        # the view shifted by more than this fraction of the frame width ...
+  moved_angle_deg: 5.0           # ... or turned by more than this many degrees
+
+# Sudden dispersal: the crowd's overall motion speed jumps far above its own recent baseline (people start running).
+panic:
+  analysis_fps: 6
+  work_width: 160                # optical flow runs on a picture this wide
+  pixel_motion_px: 0.6           # a pixel moving more than this (in the small picture) counts as moving
+  fast_s: 0.8                    # time constant of the quick speed average
+  slow_s: 20.0                   # time constant of the baseline (learned from calm scenes only)
+  ratio: 1.5                     # quick speed must exceed baseline by this factor ...
+  speed_floor: 0.060             # ... and this speed in picture-widths per second (a slow crowd never alerts)
+  min_moving_share: 0.03         # ... with at least this share of the picture moving
+  min_calm_share: 0.02           # the scene must normally have this share of the picture moving (a crowd, not one walker)
+  confirm_s: 0.8
+  calm_ratio: 1.3                # back below this factor of the baseline counts as calm again
+  recover_s: 3.0
+  cut_diff: 25                   # mean grey-level change between frames that means the feed cut to another scene
+
+# Tailgating: more people through a controlled door than passes accepted (or, with no pass feed, two or more together).
+tailgate:
+  analysis_fps: 5
+  window_s: 4.0                  # no pass feed: entries this close together count as one group
+  pass_window_s: 6.0             # with a pass feed: entries and accepted passes are matched inside this window
+  cooldown_s: 10.0               # one alert per group, not one per person
+  min_score: 0.45
+  lost_s: 2.0
+
 alerts:
   duplicate_suppress_s: 60
   camera_offline_s: 10          # a camera with no frame for this long is shown to the operator

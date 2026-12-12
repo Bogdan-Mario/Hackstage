@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -15,7 +16,9 @@ import numpy as np
 
 from app.analytics import events as ev_mod
 from app.analytics.config import load_config, zone_rule
+from app.analytics.bags import BagWatch
 from app.analytics.fall import FallDetector
+from app.analytics.objects import BAG_CLASSES, PERSON, ObjectBackend
 from app.analytics.pose import IouTracker, PoseBackend
 from app.analytics.zones import build_counters
 
@@ -114,3 +117,62 @@ class DensityWorker(threading.Thread):
                     self.hub.density[(self.camera.cam_id, zc.name)] = {
                         **r, "camera": self.camera.cam_id, "assumed": zc.assumed, "people_seen": len(feet),
                         "wall_ts": time.time()}
+
+
+def blur_people(frame, people) -> np.ndarray:
+    """Blur the top quarter of every person box (head and shoulders) before a snapshot is written."""
+    out = frame.copy()
+    for p in people:
+        x, y, w, h = (int(v) for v in p.bbox)
+        y1 = y + max(int(h * 0.25), 8)
+        x0, y0, x1, y1 = max(x, 0), max(y, 0), min(x + w, out.shape[1]), min(y1, out.shape[0])
+        if x1 > x0 and y1 > y0:
+            out[y0:y1, x0:x1] = cv2.GaussianBlur(out[y0:y1, x0:x1], (0, 0), 9)
+    return out
+
+
+class SceneWorker(threading.Thread):
+    """One detection pass per frame feeding the object-based watchers of a camera (unattended bags, restricted areas).
+
+    Boxes only: no faces, no identities. Snapshots have every person's head and shoulders blurred.
+    """
+
+    def __init__(self, camera, hub, backend: ObjectBackend, watchers: list):
+        super().__init__(daemon=True, name=f"scene-{camera.cam_id}")
+        self.camera, self.hub, self.backend, self.watchers = camera, hub, backend, watchers
+        self.cfg = load_config()
+        self.period = 1.0 / max(w.fps for w in watchers)
+        self.t0 = time.time()                           # the watchers' clock starts here
+        self.stop_event = threading.Event()
+
+    def now(self) -> float:
+        return time.time() - self.t0
+
+    def run(self) -> None:
+        last_seq = -1
+        while not self.stop_event.wait(self.period):
+            frame, seq = self.camera.raw_frame()
+            if frame is None or seq == last_seq:
+                continue
+            last_seq = seq
+            dets = self.backend.detect(frame, {PERSON, *BAG_CLASSES}) if any(w.needs_detection for w in self.watchers) else []
+            people = [d for d in dets if d.cls == PERSON]
+            bags = [d for d in dets if d.cls in BAG_CLASSES]
+            wh = (frame.shape[1], frame.shape[0])
+            for w in self.watchers:
+                for ev in w.update(self.now(), people, bags, wh, datetime.now(), frame):
+                    self._store(ev, frame, people)
+
+    def _store(self, ev: dict, frame, people) -> None:
+        now = time.time()
+        ev = {**ev, "ts_start": now - ev.get("duration_s", 0.0), "ts_alert": now}
+        if ev["type"] != "cleared":
+            d = Path(self.hub.config.snapshot_dir)
+            d.mkdir(parents=True, exist_ok=True)
+            path = d / f"{ev['event_id']}.jpg"
+            img = blur_people(frame, people)
+            x, y, w, h = ev["bbox"]
+            cv2.rectangle(img, (x, y), (x + w, y + h), (0, 0, 255), 2)
+            cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            ev["snapshot"] = str(path)
+        ev_mod.ingest(self.hub.db, self.cfg, ev)
