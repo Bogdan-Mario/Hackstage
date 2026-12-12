@@ -1,83 +1,95 @@
-# Hackstage demo on Kubernetes (single node is fine: Docker Desktop, minikube, k3s, kind).
+# Hackstage demo on Kubernetes (one node is enough: Docker Desktop, minikube, kind, k3s). CPU only.
 #
-#   docker build -t hackstage:demo .                       # build the image (minikube: `minikube image load hackstage:demo`;
-#                                                          #  kind: `kind load docker-image hackstage:demo`)
+#   sh scripts/build_image.sh                                  # builds hackstage:demo from the committed files (data included)
+#   # minikube: minikube image load hackstage:demo      kind: kind load docker-image hackstage:demo     (Docker Desktop: nothing)
 #   kubectl apply -f k8s/hackstage.yaml
-#   kubectl -n hackstage wait --for=condition=complete job/fetch-data --timeout=30m   # downloads ~750 MB once
-#   kubectl -n hackstage rollout restart deploy/hackstage  # start the app after the data exists
-#   kubectl -n hackstage port-forward svc/hackstage 8765:8765   -> http://localhost:8765
+#   kubectl -n hackstage rollout status deploy/hackstage --timeout=15m   # first start downloads the face model (~280 MB)
+#   kubectl -n hackstage port-forward svc/hackstage 8765:8765            # open http://localhost:8765
+#   kubectl apply -f k8s/seed-groups-job.yaml        # once the app is ready: friend groups for the demo
 #
-# Secrets (operator tokens, webhook URL) are NOT in this file: create them with
-#   kubectl -n hackstage create secret generic hackstage-secrets --from-literal=HS_TOKEN_ADMIN=... (optional)
+# Secrets (operator tokens, dispatch webhook) are NOT in any file. Create them before or after, then restart:
+#   kubectl -n hackstage create secret generic hackstage-secrets \
+#       --from-literal=HS_TOKEN_VIEWER=... --from-literal=HS_TOKEN_OPERATOR=... --from-literal=HS_TOKEN_ADMIN=... \
+#       --from-literal=HS_DISPATCH_WEBHOOK=https://...
+#   kubectl -n hackstage rollout restart deploy/hackstage
+# With no tokens set everyone is admin: fine for a demo, never for real use.
+#
+# One replica on purpose: the database is SQLite and the camera state is held in memory.
 apiVersion: v1
 kind: Namespace
-metadata: {name: hackstage}
+metadata:
+  name: hackstage
+  labels: {pod-security.kubernetes.io/enforce: baseline}
+---
+# Settings that differ from the image defaults. Edit, `kubectl apply`, then `kubectl -n hackstage rollout restart deploy/hackstage`.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: hackstage-config, namespace: hackstage}
+data:
+  HS_DEVICE: "cpu"                       # "cuda" only on a node with an NVIDIA GPU and the GPU image
+  HS_FACE_CAMS: "gate-1,door-crowd"      # face matching only where needed (the heaviest job); empty = every camera
+  HS_BAG_UNATTENDED_S: "10"              # seconds before a still bag counts as abandoned (demo value; real use 60+)
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: hackstage-data, namespace: hackstage}
+metadata: {name: hackstage-data, namespace: hackstage}     # database, alert snapshots; seeded from the image on first start
 spec:
   accessModes: ["ReadWriteOnce"]
-  resources: {requests: {storage: 8Gi}}
+  resources: {requests: {storage: 4Gi}}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: hackstage-models, namespace: hackstage}
+metadata: {name: hackstage-models, namespace: hackstage}   # face and pose models downloaded on first start
 spec:
   accessModes: ["ReadWriteOnce"]
   resources: {requests: {storage: 2Gi}}
 ---
-apiVersion: batch/v1
-kind: Job
-metadata: {name: fetch-data, namespace: hackstage}
-spec:
-  backoffLimit: 2
-  template:
-    spec:
-      restartPolicy: OnFailure
-      containers:
-        - name: fetch
-          image: hackstage:demo
-          imagePullPolicy: IfNotPresent
-          command: ["python", "scripts/fetch_demo_data.py"]
-          volumeMounts:
-            - {name: data, mountPath: /app/data}
-            - {name: models, mountPath: /root/.insightface, subPath: insightface}
-            - {name: models, mountPath: /root/.cache, subPath: cache}
-      volumes:
-        - name: data
-          persistentVolumeClaim: {claimName: hackstage-data}
-        - name: models
-          persistentVolumeClaim: {claimName: hackstage-models}
----
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: hackstage, namespace: hackstage}
+metadata: {name: hackstage, namespace: hackstage, labels: {app: hackstage}}
 spec:
-  replicas: 1                      # one replica: SQLite database and in-memory camera state
-  strategy: {type: Recreate}       # the data volume is ReadWriteOnce
+  replicas: 1
+  strategy: {type: Recreate}             # both volumes are ReadWriteOnce
   selector: {matchLabels: {app: hackstage}}
   template:
     metadata: {labels: {app: hackstage}}
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001                   # makes the volumes writable for that user
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 20
       containers:
         - name: app
           image: hackstage:demo
-          imagePullPolicy: IfNotPresent
-          ports: [{containerPort: 8765}]
+          imagePullPolicy: IfNotPresent  # the image is built locally, never pulled from a registry
+          ports: [{name: http, containerPort: 8765}]
           envFrom:
+            - configMapRef: {name: hackstage-config}
             - secretRef: {name: hackstage-secrets, optional: true}
-          readinessProbe:
-            httpGet: {path: /api/cameras, port: 8765}
-            initialDelaySeconds: 60
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          startupProbe:                  # up to 10 minutes: the first start downloads the face model
+            httpGet: {path: /api/health, port: http}
             periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
           resources:
-            requests: {cpu: "1", memory: 2Gi}
+            requests: {cpu: "2", memory: 3Gi}
             limits: {memory: 6Gi}
           volumeMounts:
             - {name: data, mountPath: /app/data}
-            - {name: models, mountPath: /root/.insightface, subPath: insightface}
-            - {name: models, mountPath: /root/.cache, subPath: cache}
+            - {name: models, mountPath: /home/app/.insightface, subPath: insightface}
+            - {name: models, mountPath: /home/app/.cache, subPath: cache}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: hackstage-data}
@@ -89,4 +101,18 @@ kind: Service
 metadata: {name: hackstage, namespace: hackstage}
 spec:
   selector: {app: hackstage}
-  ports: [{port: 8765, targetPort: 8765}]
+  ports: [{name: http, port: 8765, targetPort: http}]
+---
+# Only pods in this namespace and an ingress controller may reach the app (port-forward is not affected).
+# Outgoing traffic stays open: the first start downloads models and the dispatch webhook leaves the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: hackstage-ingress, namespace: hackstage}
+spec:
+  podSelector: {matchLabels: {app: hackstage}}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+      ports: [{port: 8765}]

@@ -1,0 +1,27 @@
+# Creates the demo friend groups through the running app (needs the app to be ready first; re-running replaces the groups).
+#   kubectl apply -f k8s/seed-groups-job.yaml
+#   kubectl -n hackstage logs job/seed-groups
+#   kubectl -n hackstage delete job seed-groups       # to run it again
+apiVersion: batch/v1
+kind: Job
+metadata: {name: seed-groups, namespace: hackstage}
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: seed
+          image: hackstage:demo
+          imagePullPolicy: IfNotPresent
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+          envFrom:
+            - secretRef: {name: hackstage-secrets, optional: true}
+          command: ["sh", "-c"]
+          args:
+            - >
+              until python -c "import urllib.request;urllib.request.urlopen('http://hackstage:8765/api/health',timeout=4)";
+              do echo waiting for the app; sleep 5; done;
+              python scripts/seed_groups.py http://hackstage:8765 /opt/seed/data/chokepoint/id

@@ -1,23 +1,23 @@
-# One-command demo on any PC with Docker:
-#   docker compose run --rm fetch-data     # once: downloads ~750 MB of demo data into ./data (and builds the videos)
-#   docker compose up --build              # then open http://localhost:8765
+# One-command demo on any PC with Docker (CPU):
+#   sh scripts/build_image.sh                 # builds hackstage:demo from the committed files (data included), ~1.5 GB
+#   docker compose up -d                      # then open http://localhost:8765  (first start downloads the face model, ~280 MB)
+#   docker compose run --rm seed-groups       # once the app is up: friend groups for the demo
+# Reset everything: docker compose down -v
 services:
-  fetch-data:
-    build: .
-    profiles: ["setup"]
-    command: ["python", "scripts/fetch_demo_data.py"]
-    volumes:
-      - ./data:/app/data
-      - models:/root/.insightface
-      - cache:/root/.cache
   app:
-    build: .
+    image: hackstage:demo
     ports: ["8765:8765"]
     volumes:
-      - ./data:/app/data
-      - models:/root/.insightface     # face model, downloaded on first start (~280 MB)
-      - cache:/root/.cache            # pose model (rtmlib)
+      - data:/app/data                   # database, alert snapshots (seeded from the image on first start)
+      - models:/home/app/.insightface    # face model, downloaded on first start
+      - cache:/home/app/.cache           # pose model (rtmlib)
     restart: unless-stopped
+  seed-groups:
+    image: hackstage:demo
+    profiles: ["setup"]
+    entrypoint: ["python", "scripts/seed_groups.py", "http://app:8765"]
+    depends_on: [app]
 volumes:
+  data:
   models:
   cache:

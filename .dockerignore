@@ -1,10 +1,21 @@
-.venv
+# The build context is `git archive HEAD` (scripts/build_image.sh), so only committed files arrive here.
+# These committed files are not needed by the demo; leaving them out keeps the image smaller.
 .git
+.venv
 __pycache__
 *.pyc
 .pytest_cache
-# datasets, videos, databases and models are mounted as volumes, never baked into the image (licences, size)
-data
-*.db
-*.onnx
-*.mp4
+tests
+docs
+k8s
+data/video/festival_*
+data/video/_festival.html
+data/video/_frame.jpg
+data/video/*_x30.*
+data/video/*_x40.*
+data/video/*_x60.*
+data/video/*_C2.*
+data/video/*_C3.*
+data/video/*_S5_C2.mp4
+data/video/*_S5_C3.mp4
+data/video/chokepoint_crowd_P2L_*

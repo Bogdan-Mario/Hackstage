@@ -20,6 +20,7 @@ run end to end on the team's Windows PC; A and B are written and syntax-checked 
 | ABODA bag clips (no licence file: local testing only, never commit) | `data/bags/aboda/video1.avi` from github.com/kevinlin311tw/ABODA (raw `video1.avi` to `video11.avi`) | the `bag-1` demo camera |
 | UMN crowd-escape video (licence unconfirmed: local only) | `data/panic/Crowd-Activity-All.avi` from the Internet Archive copy of `mha.cs.umn.edu/Movies/Crowd-Activity-All.avi` | the `panic-1` demo camera |
 | Raw ChokePoint frames (2.4 GB, only to rebuild clips) | `python scripts/fetch_demo_data.py` | rebuilding data, not for running |
+| Docker Desktop (only for options A and B) | docker.com | containers; Kubernetes can be enabled in its settings |
 
 A demo camera whose video file is missing is skipped silently; the rest still runs.
 
@@ -52,27 +53,37 @@ Use a **fresh `HS_DB` for each run** (old alerts pile up otherwise). To start fr
 Tokens (`HS_TOKEN_VIEWER/OPERATOR/ADMIN`) are never stored in files; with none set, everyone is admin (demo only).
 
 **Known gaps (be honest with the judges):** bag detection misses small or overhead bags; panic thresholds were tuned on the UMN clips; intrusion and tailgating have only been tried on ChokePoint doorway footage;
-the density floor size is an assumption; the Docker/Kubernetes files have not been run with the new watchers; there are no stored face-blurred video clips yet, only blurred snapshots.
+the density floor size is an assumption; the Docker/Kubernetes files have never been run (no image build, no cluster); there are no stored face-blurred video clips yet, only blurred snapshots.
 
-## A. Docker (easiest)
+## A. Docker (CPU, no Python install needed)
+The demo data is committed in the repo, so the image is built from the committed files (not from your working folder, which may hold old databases):
 ```
 git clone https://github.com/Bogdan-Mario/Hackstage && cd Hackstage
-docker compose run --rm fetch-data      # once, ~750 MB, a few minutes
-docker compose up --build               # first start also downloads the face model (~280 MB)
+sh scripts/build_image.sh               # Git Bash on Windows works; ~1.5 GB image, a few minutes
+docker compose up -d                    # open http://localhost:8765 (first start downloads the face model, ~280 MB: give it a few minutes)
+docker compose run --rm seed-groups     # once the app is up: friend groups
 ```
-Open http://localhost:8765 (give video ~10 s on first load). CPU only; no GPU needed.
+Reset to a clean demo: `docker compose down -v`. The image keeps a read-only copy of the data (`/opt/seed/data`); on first start `scripts/docker_seed.py`
+copies it into the data volume and creates the database from `demo_seed.db` (fixing its Windows paths). The bag and panic cameras are skipped in the container
+(the ABODA and UMN clips are not redistributable); fall, face, crowd, intrusion, tailgating and tamper cameras all run. To add them, mount the clips at `data/bags/aboda/` and `data/panic/`.
+**Keep the image local**: ChokePoint is CC BY-NC 4.0 with real faces, so never push it to a public registry.
 
-## B. Kubernetes (Docker Desktop, minikube, k3s, kind)
+## B. Kubernetes (Docker Desktop, minikube, kind, k3s)
+Files: `k8s/hackstage.yaml` (namespace, config, two volumes, deployment, service, network policy), `k8s/seed-groups-job.yaml`, `k8s/ingress.yaml` (optional).
 ```
-docker build -t hackstage:demo .
-# minikube: minikube image load hackstage:demo      kind: kind load docker-image hackstage:demo
+sh scripts/build_image.sh
+# minikube: minikube image load hackstage:demo        kind: kind load docker-image hackstage:demo        Docker Desktop (Kubernetes enabled): nothing to do
 kubectl apply -f k8s/hackstage.yaml
-kubectl -n hackstage wait --for=condition=complete job/fetch-data --timeout=30m
-kubectl -n hackstage rollout restart deploy/hackstage
-kubectl -n hackstage port-forward svc/hackstage 8765:8765
+kubectl -n hackstage rollout status deploy/hackstage --timeout=15m     # first start downloads the face model
+kubectl apply -f k8s/seed-groups-job.yaml                              # friend groups (waits for the app by itself)
+kubectl -n hackstage port-forward svc/hackstage 8765:8765              # http://localhost:8765
 ```
-Optional secrets (never put them in files): `kubectl -n hackstage create secret generic hackstage-secrets --from-literal=HS_TOKEN_ADMIN=<token>`.
-Keep replicas at 1 (SQLite database, in-memory camera state).
+Settings (face cameras, bag timer, device) are in the `hackstage-config` ConfigMap: edit, apply, then `kubectl -n hackstage rollout restart deploy/hackstage`.
+Tokens and the dispatch webhook go in a Secret, never in a file: `kubectl -n hackstage create secret generic hackstage-secrets --from-literal=HS_TOKEN_ADMIN=<token> ...` (names in the manifest header).
+Reset: `kubectl delete ns hackstage` (also removes the volumes). It needs about 2 CPU cores and 3 GB RAM free; one replica only (SQLite, in-memory camera state).
+The pod runs as a non-root user with no extra privileges and a network policy that only admits the same namespace and an nginx ingress. For a GPU node you would need an NVIDIA
+base image and the `nvidia.com/gpu` resource: not done, the Kubernetes setup is CPU only.
+**Status:** the manifests parse and the seeding script is tested, but the image build and a cluster run have not been done yet (Docker Desktop was not running when this was written).
 
 ## C. No Docker
 ```

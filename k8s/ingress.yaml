@@ -1,0 +1,19 @@
+# Optional: reach the app through an ingress controller (nginx) instead of port-forward. Edit the host first.
+#   kubectl apply -f k8s/ingress.yaml
+# The camera streams are long-lived MJPEG connections, so the proxy must not buffer or time them out.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hackstage
+  namespace: hackstage
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: hackstage.local
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: hackstage, port: {number: 8765}}}}
