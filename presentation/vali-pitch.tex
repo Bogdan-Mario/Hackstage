@@ -1,0 +1,425 @@
+% V.A.L.I. -- Vision AI for Live Intervention
+% Hackathon pitch deck. Build: tectonic vali-pitch.tex   (or: pdflatex vali-pitch.tex, twice)
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,backgrounds,calc}
+
+% ---------- colours (from the logo) ----------
+\definecolor{navy}{HTML}{0F172A}
+\definecolor{slate}{HTML}{1E293B}
+\definecolor{muted}{HTML}{64748B}
+\definecolor{cyan}{HTML}{22D3EE}
+\definecolor{cyandark}{HTML}{0891B2}
+\definecolor{indigo}{HTML}{6366F1}
+\definecolor{offwhite}{HTML}{F8FAFC}
+\definecolor{alertred}{HTML}{EF4444}
+\definecolor{okgreen}{HTML}{16A34A}
+\definecolor{amber}{HTML}{F59E0B}
+
+% ---------- theme ----------
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=slate,bg=white}
+\setbeamercolor{structure}{fg=indigo}
+\setbeamercolor{frametitle}{fg=navy}
+\setbeamercolor{alerted text}{fg=cyandark}
+\setbeamerfont{frametitle}{size=\LARGE,series=\bfseries}
+\setbeamertemplate{itemize item}{\textcolor{cyandark}{\raisebox{0.15ex}{\small$\blacktriangleright$}}}
+\setbeamertemplate{itemize subitem}{\textcolor{indigo}{--}}
+
+\setbeamertemplate{frametitle}{%
+  \vskip0.6em
+  \usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle\par
+  \vskip0.25em
+  \begin{tikzpicture}
+    \shade[left color=cyan,right color=indigo] (0,0) rectangle (2.2cm,0.09cm);
+  \end{tikzpicture}
+  \vskip-0.2em
+}
+
+\setbeamertemplate{footline}{%
+  \hfill
+  \begin{beamercolorbox}[wd=4cm,ht=2.5ex,dp=1.2ex,right]{}
+    \color{muted}\scriptsize V.A.L.I.\ \ \textbar\ \ \insertframenumber\,/\,\inserttotalframenumber\hspace{1.2em}
+  \end{beamercolorbox}%
+}
+
+% dark slide helper
+\newenvironment{darkframe}{%
+  \setbeamercolor{background canvas}{bg=navy}%
+  \setbeamercolor{normal text}{fg=offwhite}%
+  \setbeamercolor{frametitle}{fg=offwhite}%
+  \usebeamercolor[fg]{normal text}%
+}{}
+
+\tikzset{
+  box/.style={draw=#1,fill=#1!10,rounded corners=4pt,align=center,minimum height=0.95cm,inner xsep=5pt},
+  box/.default=indigo,
+  arr/.style={-{Stealth[length=2.2mm]},line width=0.8pt,color=slate!80},
+  lbl/.style={font=\tiny,color=muted,midway,fill=white,inner sep=1pt},
+}
+
+% card helper: \card{colour}{title}{body}
+\newcommand{\card}[3]{%
+  \begin{tikzpicture}
+    \node[draw=#1!70,line width=1pt,fill=#1!7,rounded corners=6pt,
+          text width=0.25\paperwidth,inner sep=7pt,minimum height=3.7cm,anchor=north] (c) {%
+      {\large\bfseries\color{#1!80!black}#2}\par\vspace{0.3em}\footnotesize #3};
+  \end{tikzpicture}}
+
+% big number helper: \bignum{value}{label}
+\newcommand{\bignum}[2]{%
+  \begin{minipage}[t]{0.24\textwidth}\centering
+    {\fontsize{24}{26}\selectfont\bfseries\color{indigo}#1}\\[0.3em]
+    {\footnotesize\color{muted}#2}
+  \end{minipage}}
+
+\title{V.A.L.I.}
+\subtitle{Vision AI for Live Intervention}
+
+\begin{document}
+
+% =====================================================================
+% 1. Title
+% =====================================================================
+{
+\setbeamercolor{background canvas}{bg=navy}
+\setbeamertemplate{footline}{}
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture,overlay]
+    \shade[left color=cyan,right color=indigo] (current page.south west) rectangle ([yshift=0.18cm]current page.south east);
+  \end{tikzpicture}
+  \vfill
+  \begin{columns}[c]
+    \begin{column}{0.28\textwidth}
+      \centering\includegraphics[width=0.95\linewidth]{vali-logo.pdf}
+    \end{column}
+    \begin{column}{0.68\textwidth}
+      {\color{offwhite}\fontsize{44}{48}\selectfont\bfseries V.A.L.I.}\\[0.4em]
+      {\color{cyan}\Large Vision AI for Live Intervention}\\[1.2em]
+      {\color{offwhite}\large A privacy-first safety console\\for festivals and large events.}\\[1.4em]
+      {\color{muted}\small Hackathon proof of concept \ \textbullet\ \ Beach, Please!}
+    \end{column}
+  \end{columns}
+  \vfill
+\end{frame}
+}
+
+% =====================================================================
+% 2. Problem
+% =====================================================================
+\begin{frame}{The problem}
+  \begin{columns}[T]
+    \begin{column}{0.56\textwidth}
+      \begin{itemize}\setlength{\itemsep}{0.7em}
+        \item Festivals \textbf{lose children and friends} in the crowd.
+        \item Falls, crushes and abandoned bags are \textbf{found late}.
+        \item Staff \textbf{cannot watch every camera}, all night long.
+        \item A system that ``recognises everyone'' is a \textbf{privacy disaster}.
+        \item Guests see problems first, but are \textbf{not part of the safety system}.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \begin{tikzpicture}
+        \node[fill=navy,rounded corners=8pt,text width=4.4cm,inner sep=12pt,align=flush left] {%
+          \color{offwhite}\large
+          How do you find the right person \textbf{\color{cyan}fast}\\[0.4em]
+          \ldots without watching \textbf{\color{cyan}everyone}?};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+% 3. Three layers, one rule
+% =====================================================================
+\begin{frame}{Our answer: three layers, one rule}
+  \centering
+  \card{indigo}{1 \ Find}{Faces, \textbf{opt-in only}.\\[0.3em]
+    A watchlist of enrolled missing persons and persons of interest.
+    Every other face is compared in memory and discarded.}\hfill
+  \card{cyandark}{2 \ Notice}{\textbf{No faces at all.}\\[0.3em]
+    Falls, lying still, panic, bags left alone, restricted areas,
+    tailgating, covered cameras, crowded zones, long queues.}\hfill
+  \card{amber}{3 \ Reach}{\textbf{Phones, text only.}\\[0.3em]
+    Staff get serious alerts and act from the phone. Guests report via QR code.
+    Friends find each other by pinging.}
+
+  \vspace{0.6em}
+  \begin{tikzpicture}
+    \node[fill=navy,rounded corners=6pt,inner xsep=14pt,inner ysep=8pt,text width=0.8\paperwidth,align=center]
+      {\color{offwhite}\textbf{\color{cyan}The rule:} nothing happens without a person deciding,
+       and no screen shows more about a person than it needs.};
+  \end{tikzpicture}
+\end{frame}
+
+% =====================================================================
+% 4. Find
+% =====================================================================
+\begin{frame}{Find: people who asked to be found}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}\setlength{\itemsep}{0.55em}
+        \item \textbf{Watchlist-only face matching}: only deliberately enrolled people are looked for.
+        \item \textbf{Search recorded footage}: upload a few photos, get a timeline of sightings and a \emph{Watch} button.
+        \item \textbf{Cases}: one card per person, ``last seen 2 min ago on gate-1''.
+        \item \textbf{Last-seen trail} on the site map, with snapshots.
+        \item \textbf{ID cards}: height, hair, eye colour, cross-checked with the camera.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \begin{tikzpicture}[font=\small]
+        \node[draw=muted!50,fill=offwhite,rounded corners=6pt,minimum width=5.4cm,minimum height=4.4cm] (box) {};
+        \node[anchor=north] at ([yshift=-6pt]box.north) {\bfseries\color{navy}A human confirms every alert};
+        \node[draw=indigo,fill=indigo!10,minimum width=2cm,minimum height=1.6cm,rounded corners=3pt] (a) at ([xshift=-1.25cm,yshift=0.05cm]box.center) {\scriptsize enrolled};
+        \node[draw=cyandark,fill=cyan!10,minimum width=2cm,minimum height=1.6cm,rounded corners=3pt] (b) at ([xshift=1.25cm,yshift=0.05cm]box.center) {\scriptsize camera};
+        \node[fill=okgreen,text=white,rounded corners=3pt,font=\scriptsize\bfseries] at ([xshift=-1.25cm,yshift=0.75cm]box.south) {Same person};
+        \node[fill=alertred,text=white,rounded corners=3pt,font=\scriptsize\bfseries] at ([xshift=0.35cm,yshift=0.75cm]box.south) {Not them};
+        \node[draw=muted,rounded corners=3pt,font=\scriptsize] at ([xshift=1.75cm,yshift=0.75cm]box.south) {Undo};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+% 5. Notice
+% =====================================================================
+\begin{frame}{Notice: safety analytics with no faces, no names}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}\setlength{\itemsep}{0.5em}
+        \item \textbf{Falls} and \textbf{people lying still}, from body pose
+        \item \textbf{Crowd density} per zone, heightened watch when it fills
+        \item \textbf{Queues} at toilets, bars and food: ``steer people to\ldots''
+        \item \textbf{Bags left alone}
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{itemize}\setlength{\itemsep}{0.5em}
+        \item \textbf{Restricted areas} and \textbf{tailgating} at doors
+        \item \textbf{Camera tampering}: covered, blurred or moved lens
+        \item \textbf{Crowd panic}: sudden running
+        \item \textbf{Night} and \textbf{Smoke} picture modes
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{1.2em}
+  \begin{tikzpicture}
+    \node[draw=cyandark,fill=cyan!8,rounded corners=6pt,inner sep=9pt,text width=0.8\paperwidth] {\small
+      \textbf{\color{cyandark}Two separate systems.} \texttt{app/analytics/} may never import a face model:
+      a test fails the build if it does. Snapshots have heads blurred before they are written.};
+  \end{tikzpicture}
+\end{frame}
+
+% =====================================================================
+% 6. Reach
+% =====================================================================
+\begin{frame}{Reach: from alert to intervention}
+  \begin{columns}[T]
+    \begin{column}{0.5\textwidth}
+      \textbf{\color{navy}Operator console}
+      \begin{itemize}\setlength{\itemsep}{0.35em}
+        \item Event queue: acknowledge, dispatch, false alarm, resolve
+        \item \textbf{Dispatch by location}: ``Send Ana (First aid post, 21\,m)''; the nearest free steward's phone gets the job
+        \item \textbf{Shift handover report}: open items, response times, false alarms, who did what
+        \item Roles and an \textbf{audit log} of every action
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \textbf{\color{navy}Phones (text only)}
+      \begin{itemize}\setlength{\itemsep}{0.35em}
+        \item \textbf{Staff alerts}: push, \emph{On my way}
+        \item \textbf{Report a problem}: guests scan a QR code, pick category and zone. No photo, name or number. Rate-limited, repeats merge.
+        \item \textbf{Find a friend} in your own group, answered only if they choose to
+        \item Console closed to the public internet
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+% 7. Screenshot
+% =====================================================================
+\begin{frame}{The live monitor}
+  \centering
+  \includegraphics[height=0.68\textheight]{../docs/assets/screenshot-live-monitor.png}\\[0.4em]
+  {\footnotesize\color{muted}Four cameras at full frame rate, a fall on \texttt{room-1}, and face matches waiting for a human to decide.}
+\end{frame}
+
+% =====================================================================
+% 8. Architecture
+% =====================================================================
+\begin{frame}{How it works}
+  \centering
+  \resizebox{0.97\textwidth}{!}{%
+  \begin{tikzpicture}[
+      font=\scriptsize,
+      node distance=0.55cm and 0.75cm]
+    \node[box=slate] (cam) {Cameras\\webcam $\cdot$ file $\cdot$ RTSP};
+    \node[box=slate,right=of cam] (cw) {Camera thread\\per camera};
+    \node[box=indigo,above right=0.35cm and 0.8cm of cw] (face) {Face thread\\detect + embed};
+    \node[diamond,draw=indigo,fill=indigo!10,aspect=1.6,inner sep=1pt,align=center,right=of face] (wl) {Watchlist\\match?};
+    \node[box=muted,above=0.45cm of wl] (drop) {Discarded};
+    \node[box=alertred,right=of wl] (alert) {Alert};
+    \node[box=cyandark,below right=0.35cm and 0.8cm of cw] (an) {Safety watchers\\pose $\cdot$ objects $\cdot$ scene};
+    \node[box=cyandark] (ev) at (alert |- an) {Event queue};
+    \node[circle,draw=navy,fill=navy,text=offwhite,align=center,inner sep=2pt,font=\scriptsize\bfseries]
+         (op) at ($(alert)!0.5!(ev)+(2.0,0)$) {Operator\\decides};
+    \node[box=slate,above right=0.15cm and 0.6cm of op] (log) {Audit log};
+    \node[box=amber,below right=0.15cm and 0.6cm of op] (ph) {Staff phones\\text only};
+    \node[box=muted,below=0.9cm of cam] (ui) {Browser tiles};
+
+    \draw[arr] (cam) -- (cw);
+    \draw[arr] (cw) |- node[lbl,pos=0.75] {newest frame} (face);
+    \draw[arr] (face) -- (wl);
+    \draw[arr] (wl) -- node[lbl,right] {no} (drop);
+    \draw[arr] (wl) -- node[lbl,above] {yes, several} (alert);
+    \draw[arr] (cw) |- node[lbl,pos=0.75] {raw frame} (an);
+    \draw[arr] (an) -- (ev);
+    \draw[arr] (alert) -- (op);
+    \draw[arr] (ev) -- (op);
+    \draw[arr] (op) -- (log);
+    \draw[arr] (op) -- (ph);
+    \draw[arr,dashed] (cw.south west) -- node[lbl,left] {only while watched} (ui);
+  \end{tikzpicture}}
+
+  \vspace{0.6em}
+  {\small The video never waits for analysis: face matching and the watchers run on their own threads and always take the newest frame.}\\[0.3em]
+  {\footnotesize\color{muted}Python 3.11 $\cdot$ FastAPI + WebSocket $\cdot$ SQLite $\cdot$ InsightFace $\cdot$ RTMPose $\cdot$ YOLOX $\cdot$ ONNX Runtime $\cdot$ OpenVINO $\cdot$ Docker / Podman}
+\end{frame}
+
+% =====================================================================
+% 9. Privacy
+% =====================================================================
+\begin{frame}{Privacy by design}
+  \vspace{-0.4em}\small
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.34\textwidth}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textcolor{muted}{Principle} & \textcolor{muted}{\bfseries How} \\
+    \midrule
+    Look only for people who were reported & Watchlist-only matching; non-matching faces are never stored \\
+    A human decides & Every alert needs \emph{Same person} / \emph{Not them}; nothing is dispatched by itself \\
+    Keep as little as possible & Snapshots auto-deleted after 24\,h; footage searches never written to disk \\
+    Two separate systems & \texttt{app/analytics/} may never import a face model; a test enforces it \\
+    Nothing identifying leaves the console & Phone pushes and dispatch webhooks carry text only \\
+    Accountability & Every view, confirmation and dispatch is in the audit log \\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+% =====================================================================
+% 10. Performance
+% =====================================================================
+\begin{frame}{Runs on a laptop}
+  {\small Full demo (4 cameras) on a Core Ultra 7 155U: face models on the \textbf{Intel NPU}, detectors on the \textbf{iGPU}, via OpenVINO.}
+  \vspace{0.4em}
+
+  \centering
+  \bignum{120\%}{CPU load\\(was 1334\%)}\hfill
+  \bignum{24\,ms}{face check\\(was 2.2\,s)}\hfill
+  \bignum{30\,fps}{every camera\\(used to freeze)}\hfill
+  \bignum{775\,MB}{memory\\(was 1.0\,GB)}
+
+  \vspace{0.7em}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.1}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    & CPU only, before & CPU only, now & \textbf{\color{indigo}NPU + iGPU} \\
+    \midrule
+    CPU load (of 1400\%) & 1334\% & 813\% & \textbf{120\%} \\
+    Camera fps (gate / crowd) & 23 / 18, froze & 30 / 30 & \textbf{30 / 30} \\
+    Face check (gate / crowd) & 2.2\,s / 6.8\,s & 0.4\,s / 1.8\,s & \textbf{24\,ms / 46\,ms} \\
+    Memory & \textasciitilde1.0\,GB & 950\,MB & \textbf{\textasciitilde775\,MB} \\
+    \bottomrule
+  \end{tabular}\\[0.4em]
+  {\scriptsize\color{muted}NPU embeddings match the CPU to cosine 0.9998. Device picked per model: CUDA, Intel NPU / iGPU, or CPU.}
+\end{frame}
+
+% =====================================================================
+% 11. Numbers
+% =====================================================================
+\begin{frame}{Numbers we can stand behind}
+  \centering
+  \bignum{10/10}{ChokePoint targets found,\\\textbf{0 false alerts}}\hfill
+  \bignum{94\%}{LFW genuine matches,\\\textbf{0 false matches}}\hfill
+  \bignum{11/16}{GMDCSA-24 falls caught,\\no false alarms}\hfill
+  \bignum{196}{automated tests,\\80\% coverage floor}
+
+  \vspace{1.5em}
+  \raggedright
+  \begin{itemize}\setlength{\itemsep}{0.4em}\small
+    \item \textbf{One alert card per person per camera} until someone decides: a short list, not a flood.
+    \item CI on every change: lint, tests, CPU and Intel images built, started and smoke-tested; \textbf{exactly the tested image is published}.
+    \item One command to run it: \texttt{scripts/start.sh python} or \texttt{scripts/start.sh docker}.
+  \end{itemize}
+\end{frame}
+
+% =====================================================================
+% 12. Honest limits
+% =====================================================================
+\begin{frame}{Honest limits}
+  \begin{columns}[T]
+    \begin{column}{0.58\textwidth}
+      \begin{itemize}\setlength{\itemsep}{0.5em}\small
+        \item Crowd footage rarely has usable faces: \textbf{face cameras belong at gates and entrances}.
+        \item Bag detection misses small or overhead bags.
+        \item Panic thresholds were tuned on one public dataset.
+        \item Crowd limits and floor sizes are assumptions until a venue gives real ones.
+        \item Head blurring can miss a person; stored clips are not blurred yet.
+        \item Possible demographic bias.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \begin{tikzpicture}
+        \node[draw=amber,fill=amber!10,rounded corners=8pt,text width=4.5cm,inner sep=10pt,align=flush left] {\small
+          \textbf{\color{amber!70!black}Before real use}\\[0.4em]
+          Face recognition on public cameras is regulated: a \textbf{GDPR / EU AI Act} legal review is required.\\[0.4em]
+          Demo data (ChokePoint) is licensed \textbf{non-commercial} only.};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+% 13. Demo
+% =====================================================================
+\begin{frame}{Live demo}
+  \begin{enumerate}\setlength{\itemsep}{0.55em}
+    \item \textbf{Live tab}: six cameras; the heightened-watch badge on the crowded door.
+    \item \textbf{Queues}: the toilet queue goes full; ``steer people to the quiet toilets''.
+    \item \textbf{Fall on \texttt{room-1}}: the team lead's phone buzzes; Acknowledge, then Dispatch the nearest medic.
+    \item \textbf{Guest report}: scan the QR code, ``Someone needs a medic''. Send it twice: 2 reports, not two alerts.
+    \item \textbf{Friend ping}: the other phone answers ``I'm near Beach bar''. No GPS, they chose to answer.
+    \item \textbf{Activity log}: every action has a name and a time.
+  \end{enumerate}
+\end{frame}
+
+% =====================================================================
+% 14. Closing
+% =====================================================================
+{
+\setbeamercolor{background canvas}{bg=navy}
+\setbeamertemplate{footline}{}
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture,overlay]
+    \shade[left color=cyan,right color=indigo] (current page.south west) rectangle ([yshift=0.18cm]current page.south east);
+  \end{tikzpicture}
+  \vfill
+  \centering
+  \includegraphics[width=1.8cm]{vali-logo.pdf}\\[0.6em]
+  {\color{offwhite}\fontsize{28}{32}\selectfont\bfseries The system sees,\\[0.2em]\color{cyan}a person intervenes.}\\[1.4em]
+  {\color{offwhite}\large Find the lost child. Help the person who fell. Keep the queue moving.}\\[1.1em]
+  {\color{muted}\small\texttt{github.com/Bogdan-Mario/Hackstage} \ \textbullet\ \ Thank you! Questions?}\\[1.2em]
+  {\color{muted}\tiny Built on InsightFace, RTMPose, YOLOX, ONNX Runtime, OpenVINO, OpenCV, FastAPI.\\
+   Demo footage: ChokePoint (CC BY-NC 4.0), GMDCSA-24 (MIT). Code: Apache-2.0.}
+  \vfill
+\end{frame}
+}
+
+\end{document}
